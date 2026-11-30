@@ -1491,7 +1491,7 @@ export default function ReportsPage() {
 
           {dailyCash.manualEntries.length > 0 && (
             <section className="table-panel no-print">
-              <PanelHeader title="Doanh thu nhập tay đã ghi nhận" subtitle="Số thu ngân tự nhập khi kết ca. Xoá dòng này nếu sau đó đã import file doanh thu POS cho cùng ngày." />
+              <PanelHeader title="Doanh thu nhập tay đã ghi nhận" subtitle="Số thu ngân tự nhập khi kết ca. Xem theo ca: đây là doanh thu của ca (POS chỉ khai cả ngày nên không trùng). Xem Cả ngày: ngày đã import POS thì lấy số POS, số nhập tay chỉ để đối chiếu." />
               <Table headers={["Ca", "Tiền mặt", "Chuyển khoản", "Quẹt thẻ/Ví", "Grab", "Khác", "Tổng thu", "Người nhập", ""]}>
                 {dailyCash.manualEntries.map((entry) => (
                   <tr key={entry.id} className="border-t border-slate-100">

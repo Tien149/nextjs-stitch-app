@@ -714,9 +714,16 @@ async function getDailyCashReport(period: string, branchCode: string, reportDate
   // Xét theo TỪNG cửa hàng. Trước đây chỉ cần một cửa hàng có POS là bỏ hết số nhập tay của mọi
   // cửa hàng: xem "Tất cả cửa hàng" thì NAM MÊ có POS đã nuốt luôn phần khai của ASA, làm cột
   // "Thu ngân khai" thiếu hẳn một cửa hàng trong khi "Đã về" vẫn đủ cả hai -> báo THỪA giả.
+  //
+  // Xem THEO CA thì khác (khách 30/11/2026): POS chỉ khai ngày nên đã đứng ngoài tổng của ca
+  // (dòng "chưa tách ca"), số thu ngân nhập tay theo ca là doanh thu DUY NHẤT của ca — không
+  // trùng với gì. Trước đây có POS trong ngày (vd import file ca sáng lúc 14h) là bỏ luôn số ca
+  // tối nhập tay, báo cáo kết ca chỉ còn phiếu thu tiền mặt. Bảng đối chiếu tiền vào (`revenue`)
+  // vẫn giữ luật cũ vì nó còn cộng các dòng POS nằm trong khung giờ ca.
   const branchesWithPos = new Set(revenues.map((row) => row.branchCode));
-  const effectiveManualEntries = manualEntries.filter((row) => !branchesWithPos.has(row.branchCode));
+  const effectiveManualEntries = manualEntries.filter((row) => posOutsideShift || !branchesWithPos.has(row.branchCode));
   for (const row of effectiveManualEntries) {
+    const overlapsPos = branchesWithPos.has(row.branchCode);
     for (const [key, value] of [
       ["cash", row.cashAmount],
       ["transfer", row.transferAmount],
@@ -725,7 +732,7 @@ async function getDailyCashReport(period: string, branchCode: string, reportDate
       ["other", row.otherAmount],
     ] as const) {
       addAmount(manual, key, value);
-      addAmount(revenue, key, value);
+      if (!overlapsPos) addAmount(revenue, key, value);
     }
     // Doanh thu nhập tay chỉ khai theo hình thức thanh toán, không gắn nguồn tiền cụ thể.
     addCashToDeposit("", row.cashAmount);
@@ -941,7 +948,8 @@ async function getDailyCashReport(period: string, branchCode: string, reportDate
     })),
     // Cùng một ngày/ca mà có cả doanh thu import lẫn doanh thu nhập tay thì rất dễ tính trùng.
     // Chỉ cảnh báo khi CÙNG một cửa hàng có cả hai nguồn, vì đó mới là chỗ tính trùng được.
-    duplicateRevenueWarning: manualEntries.some((row) => branchesWithPos.has(row.branchCode)),
+    // Xem theo ca thì POS đứng ngoài tổng nên không còn trùng — chỉ cảnh báo khi xem Cả ngày.
+    duplicateRevenueWarning: !posOutsideShift && manualEntries.some((row) => branchesWithPos.has(row.branchCode)),
     moneyInReconciliation: await buildMoneyInReconciliation(
       reconciliationDeclared,
       branchCode,
