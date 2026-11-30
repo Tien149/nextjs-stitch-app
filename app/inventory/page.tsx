@@ -556,7 +556,6 @@ export default function InventoryPage() {
   const [stocktakeFilter, setStocktakeFilter] = useState<StocktakeFilter>(EMPTY_STOCKTAKE_FILTER);
   // Ảnh chứng từ bắt buộc của phiếu hủy / điều chuyển (khách 28/11/2026).
   const [wastePhotos, setWastePhotos] = useState<PickedPhoto[]>([]);
-  const [transferPhotos, setTransferPhotos] = useState<PickedPhoto[]>([]);
   const [wasteForm, setWasteForm] = useState({ wasteType: "HET_HAN_SU_DUNG", mode: "ITEMS", recipeId: "", productQuantity: "1", branchCode: "HCM", warehouseCode: "KHO_HCM", transactionDate: today(), referenceCode: "", note: "" });
   const [wasteRows, setWasteRows] = useState([{ itemId: "", quantity: "1", unitCode: "", note: "" }]);
   
@@ -1063,11 +1062,11 @@ export default function InventoryPage() {
       || (transaction.toBranchCode || transaction.branchCode).toUpperCase() === transferStore.toUpperCase())
     && transactionMatchesSearch(transaction, transferKeyword)
   ));
-  // Số ảnh của phiếu đang hiện (hủy hàng, điều chuyển, phiếu hủy/điều chuyển ở danh sách Xuất kho).
+  // Số ảnh của phiếu hủy đang hiện (tab Hủy hàng và phiếu hủy ở danh sách Xuất kho).
+  // Điều chuyển đã bỏ chụp ảnh (khách 30/11/2026: vận hành không theo kịp).
   const photoTransactionIds = active === "waste" ? wasteTransactions.map((row) => row.id)
-    : active === "transfer" ? transferTransactions.map((row) => row.id)
-      : active === "outbound" ? outboundRows.filter((row) => ["XUAT_HUY", "DIEU_CHUYEN"].includes(row.transaction.transactionType)).map((row) => row.transaction.id)
-        : [];
+    : active === "outbound" ? outboundRows.filter((row) => row.transaction.transactionType === "XUAT_HUY").map((row) => row.transaction.id)
+      : [];
   const { counts: photoCounts, refresh: refreshPhotoCounts } = useDocumentPhotoCounts("InventoryTransaction", photoTransactionIds);
   const canAddPhotos = canCreate || canEditItem;
   // Ô chọn kho lấy từ chính các phiếu trong khoảng ngày (có cả kho đã ngưng / kho nhà hàng
@@ -3850,8 +3849,8 @@ export default function InventoryPage() {
                   <Cell>
                     <span className="status bg-slate-100">{movementTypeLabel(row.displayType)}</span>
                     {row.transaction.transactionType === "XUAT_HUY" && row.transaction.subType ? <small>{wasteSubTypeLabel(row.transaction.subType)}</small> : null}
-                    {active === "outbound" && ["XUAT_HUY", "DIEU_CHUYEN"].includes(row.transaction.transactionType) && (
-                      <div className="mt-1"><DocumentPhotosButton entityType="InventoryTransaction" entityId={row.transaction.id} code={row.transaction.code} count={photoCounts?.[row.transaction.id]} canAdd={canAddPhotos} canDelete={canEditItem} onChanged={refreshPhotoCounts} required={row.transaction.transactionType === "XUAT_HUY" || (!!row.transaction.toBranchCode && row.transaction.toBranchCode !== row.transaction.branchCode)} /></div>
+                    {active === "outbound" && row.transaction.transactionType === "XUAT_HUY" && (
+                      <div className="mt-1"><DocumentPhotosButton entityType="InventoryTransaction" entityId={row.transaction.id} code={row.transaction.code} count={photoCounts?.[row.transaction.id]} canAdd={canAddPhotos} canDelete={canEditItem} onChanged={refreshPhotoCounts} /></div>
                     )}
                   </Cell>
                   <Cell>{storeLabel(row.branchCode)}</Cell>
@@ -3921,21 +3920,14 @@ export default function InventoryPage() {
           requests={data.transferRequests || []}
           warehouseName={(code) => transferDestinationOptions.find((warehouse) => warehouse.code === code)?.name || code}
           onAction={postTransferRequest}
-          canAddPhotos={canAddPhotos}
-          canDeletePhotos={canEditItem}
         />
         <div className="grid grid-cols-1 *:min-w-0 lg:grid-cols-[420px_minmax(0,1fr)] gap-5">
           {canCreate && (
             <form onSubmit={(e) => {
               e.preventDefault();
-              if (transferCrossBranch && transferPhotos.length === 0) {
-                setMessage("Điều chuyển sang nhà hàng khác bắt buộc có hình ảnh — bấm “Chụp / chọn” để thêm ít nhất 1 ảnh.");
-                return;
-              }
               void send({
                 action: "TRANSFER_STOCK",
                 ...transferForm,
-                images: photosPayload(transferPhotos),
                 // Trừ kho xuất theo NGÀY GIỜ lên phiếu (26/10/2026): để trống giờ mà lập cho hôm nay thì lấy giờ hiện tại.
                 transactionDate: vnDateTimeValue(transferForm.transactionDate, transferForm.transactionTime || (transferForm.transactionDate === today() ? new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(11, 16) : "")),
                 lines: transferRows.filter((row) => row.itemId).map((row) => ({ itemId: row.itemId, inputQuantity: row.quantity, inputUnitCode: row.unitCode || undefined })),
@@ -3944,7 +3936,6 @@ export default function InventoryPage() {
                 // Gửi xong khung trở về phiếu mới trống để lập tiếp.
                 setTransferRows([{ itemId: "", quantity: "1", unitCode: "" }]);
                 setTransferForm((form) => ({ ...form, transactionTime: "", referenceCode: "", note: "" }));
-                setTransferPhotos([]);
               });
             }} className="bg-white border border-slate-200 rounded-lg p-5 space-y-4 h-fit shadow-sm">
               <h2 className="font-bold text-slate-800">Điều chuyển hàng hóa</h2>
@@ -4037,8 +4028,6 @@ export default function InventoryPage() {
               <Input label="Ghi chú">
                 <input className="control" value={transferForm.note} onChange={(e) => setTransferForm({ ...transferForm, note: e.target.value })} />
               </Input>
-              {/* Ảnh bắt buộc khi chuyển khác nhà hàng; nội bộ một nhà hàng thì tuỳ chọn (khách 28/11/2026). */}
-              <DocumentPhotoPicker label={transferCrossBranch ? "Hình ảnh hàng điều chuyển" : "Hình ảnh hàng điều chuyển (không bắt buộc khi chuyển nội bộ)"} required={transferCrossBranch} photos={transferPhotos} onChange={setTransferPhotos} />
               <button className="primary-button w-full">
                 <span className="material-symbols-outlined text-lg">sync_alt</span>
                 Gửi phiếu điều chuyển (chờ duyệt)
@@ -4111,7 +4100,6 @@ export default function InventoryPage() {
                   <tr key={row.id} data-doc-code={row.code} className={`border-t border-slate-100 ${row.code === focusCode ? focusRowClass : ""}`}>
                     <Cell>
                       <CopyableText value={row.code}><b>{row.code}</b></CopyableText><small>{new Date(row.transactionDate).toLocaleDateString("vi-VN")}</small><ExplosionBadge status={row.explosionStatus} hidden={!canSeeExplosion} />
-                      <div className="mt-1"><DocumentPhotosButton entityType="InventoryTransaction" entityId={row.id} code={row.code} count={photoCounts?.[row.id]} canAdd={canAddPhotos} canDelete={canEditItem} onChanged={refreshPhotoCounts} required={crossBranch} /></div>
                     </Cell>
                     <Cell>
                       <b>{warehouseText(row.warehouseCode)} → {warehouseText(row.toWarehouseCode)}</b>
