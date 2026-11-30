@@ -1249,9 +1249,6 @@ export async function GET(request: Request) {
   try {
     const auth = requireMenuAccess(request, menuHref);
     if (!auth.ok) return auth.response;
-    if (!canViewFinancialDashboard(auth.session.role)) {
-      return NextResponse.json({ error: "Bạn không có quyền xem Dashboard/Báo cáo tài chính" }, { status: 403 });
-    }
     const params = new URL(request.url).searchParams;
     const type = cleanText(params.get("type")) || "dashboard";
     const period = normalizePeriod(params.get("period")) || new Date().toISOString().slice(0, 7);
@@ -1266,6 +1263,13 @@ export async function GET(request: Request) {
     // "revenue-ledger-detail" là phần xoè chi tiết của chính tab Sổ doanh thu, không phải tab riêng.
     const subViewTab: Record<string, string> = { "pnl-matrix": "pnl", "pnl-note": "pnl", "pnl-history": "pnl", "revenue-trend": "yoy", "daily-cash": "revenue-settlement", "revenue-ledger-detail": "revenue-ledger", "revenue-day-rows": "revenue-ledger", "revenue-explosion-check": "revenue-ledger", "revenue-import-export": "revenue-ledger", "revenue-source-export": "revenue-ledger" };
     const containerTab = subViewTab[type] || type;
+    // Vai trò Kế toán công nợ / Viewer mặc định không xem báo cáo tài chính, NHƯNG tab nào được tick
+    // riêng ở Phân quyền (vd Báo cáo doanh thu: Sổ doanh thu, DT theo ca & món — khách 30/11/2026)
+    // thì xem được tab đó. Trước đây chặn cứng theo tên vai trò nên tick rồi vẫn trống.
+    const tickedTab = Boolean(permittedTabs && (permittedTabs.includes(type) || permittedTabs.includes(containerTab)));
+    if (!canViewFinancialDashboard(auth.session.role) && !tickedTab) {
+      return NextResponse.json({ error: "Bạn không có quyền xem Dashboard/Báo cáo tài chính" }, { status: 403 });
+    }
     // Biến động doanh thu cùng kỳ còn nằm trên Dashboard của Hoạch định P&L (khách 22/10/2026).
     const alsoAllowed = type === "revenue-trend" && permittedTabs?.includes("pnl");
     if (permittedTabs && !alsoAllowed && !permittedTabs.includes(type) && !permittedTabs.includes(containerTab)) {

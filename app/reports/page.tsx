@@ -325,6 +325,8 @@ export default function ReportsPage() {
   const { period, reportDate, shift, branchCode, scenario, cashSourceView, ledgerFrom, ledgerTo, ledgerChannel, opsRange } = appliedFilters;
   const [data, setData] = useState<ReportData | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
+  /** Lỗi khi tải tab (vd 403 không có quyền) — trước đây bị nuốt, màn hình trống trơn. */
+  const [loadError, setLoadError] = useState("");
   const [message, setMessage] = useState("");
   const [moneySources, setMoneySources] = useState<MoneySourceOption[]>([]);
   const [cashDepositOpen, setCashDepositOpen] = useState(false);
@@ -399,6 +401,7 @@ export default function ReportsPage() {
 
   const loadData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
+    setLoadError("");
     if ((active === "revenue-ledger" && !ledgerArmed) || active === "legacy-books") {
       setTabLoading(false);
       return;
@@ -433,8 +436,10 @@ export default function ReportsPage() {
         : null;
       const [response, reconResponse] = await Promise.all([fetch(`/api/reports?${cacheKey}`), reconPromise]);
       const result = response.ok ? ((await response.json()) as ReportData) : null;
+      const failure = response.ok ? "" : (((await response.json().catch(() => ({}))) as { error?: string }).error || `Không tải được báo cáo (mã lỗi ${response.status}).`);
       const recon = reconResponse?.ok ? ((await reconResponse.json()) as DailyCashData) : null;
       if (seq !== loadSeqRef.current) return;
+      if (failure) setLoadError(failure);
       if (result) {
         setData(result);
         reportCacheRef.current.set(cacheKey, { data: result, recon });
@@ -949,6 +954,13 @@ export default function ReportsPage() {
       </StickyFilterBar>
 
       {message && <p className="mb-4 px-4 py-3 rounded-lg border border-blue-100 bg-blue-50 text-sm text-blue-700">{message}</p>}
+
+      {!tabLoading && loadError && (
+        <p className="mb-4 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          <span className="material-symbols-outlined text-lg">error</span>
+          {loadError}
+        </p>
+      )}
 
       {tabLoading && (
         <div className="py-16 text-center text-slate-500 font-medium">
