@@ -74,16 +74,8 @@ export function buildDailyCashSummaryRows(summary: {
   }
   // Đặt cọc không gánh chi tiền mặt nên số nộp đúng bằng phần tiền mặt của nó.
   rows.push({ label: "Đặt cọc", bucket: summary.deposit, cashToDeposit: summary.deposit.cash });
-  // File POS chỉ khai ngày, không khai ca. Khi xem một ca cụ thể, số này của CẢ NGÀY nên đứng
-  // ngoài tổng của ca thay vì dồn hết vào ca sáng như trước.
-  if (summary.unshiftedRevenue && Math.round(summary.unshiftedRevenue.total) !== 0) {
-    rows.push({
-      label: "Doanh thu POS cả ngày (chưa tách ca)",
-      bucket: summary.unshiftedRevenue,
-      outsideTotal: true,
-      note: "File POS chỉ khai ngày nên số này không thuộc ca nào — không tính vào tổng và số nộp của ca. Chọn Cả ngày để đối chiếu.",
-    });
-  }
+  // Dòng "Doanh thu POS cả ngày (chưa tách ca)" đã bỏ khỏi bảng (khách 30/11/2026): xem theo ca
+  // chỉ cần số của ca; POS cả ngày xem ở chế độ Cả ngày.
   return rows;
 }
 

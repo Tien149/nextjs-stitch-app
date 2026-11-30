@@ -167,9 +167,7 @@ test("payload cũ chưa tách trường thì giữ nguyên hành vi cũ, không 
 
 /* ---- Đối tác được chọn trên phiếu ---- */
 
-test("xem theo ca: doanh thu POS chưa tách ca đứng ngoài tổng của ca", () => {
-  // File POS chỉ khai ngày nên không thuộc ca nào; trước đây số này dồn hết vào ca sáng và
-  // làm bảng tổng hợp vênh với danh sách phiếu thu vốn có ca thật.
+test("xem theo ca: không hiện dòng doanh thu POS cả ngày (khách 30/11/2026 bỏ)", () => {
   const rows = buildDailyCashSummaryRows({
     revenue: bucket(0),
     receipt: bucket(14_087_220),
@@ -180,12 +178,8 @@ test("xem theo ca: doanh thu POS chưa tách ca đứng ngoài tổng của ca",
     cashExpenseTotal: 0,
     unshiftedRevenue: bucket(67_352_250),
   });
-  assert.deepEqual(labelsOf(rows), ["Doanh thu bán hàng", "Đặt cọc", "Doanh thu POS cả ngày (chưa tách ca)"]);
-  const outside = rows.find((row) => row.outsideTotal);
-  assert.equal(outside.bucket.total, 67_352_250);
-  // Dòng ngoài tổng không mang số nộp: tiền mặt của nó không thuộc ca đang xem.
-  assert.equal(outside.cashToDeposit, undefined);
-  assert.equal(rows.filter((row) => row.outsideTotal).length, 1);
+  assert.deepEqual(labelsOf(rows), ["Doanh thu bán hàng", "Đặt cọc"]);
+  assert.equal(rows.some((row) => row.outsideTotal), false);
 });
 
 test("xem cả ngày: không có dòng chưa tách ca", () => {

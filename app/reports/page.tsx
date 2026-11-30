@@ -1465,7 +1465,7 @@ export default function ReportsPage() {
           )}
 
           <section className="table-panel daily-cash-summary">
-            <PanelHeader title="Tổng hợp thu trong ngày" subtitle="Doanh thu bán hàng gồm số liệu POS (hoặc nhập tay khi chưa có POS) và phiếu thu loại Thu bán hàng; các khoản thu khác (hoàn tiền NCC, thu ngoài bán hàng) và tiền cọc tách dòng riêng nhưng phần tiền mặt vẫn tính vào số nộp. Xem theo ca thì doanh thu POS đứng riêng một dòng dưới TOTAL vì file POS chỉ khai ngày, không khai ca." />
+            <PanelHeader title="Tổng hợp thu trong ngày" subtitle="Doanh thu bán hàng gồm số liệu POS (hoặc nhập tay khi chưa có POS) và phiếu thu loại Thu bán hàng; các khoản thu khác (hoàn tiền NCC, thu ngoài bán hàng) và tiền cọc tách dòng riêng nhưng phần tiền mặt vẫn tính vào số nộp. Xem theo ca thì lấy số thu ngân nhập tay của ca (file POS chỉ khai cả ngày — chọn Cả ngày để xem)." />
             {/* Bản in bỏ chữ "đ" ở từng ô để cỡ chữ to vẫn vừa 9 cột khổ A4 — ghi đơn vị một lần. */}
             <p className="print-only daily-cash-unit">Đơn vị tính: đồng</p>
             <Table headers={["Loại", "Tổng thu", "Tiền mặt", "Chuyển khoản", "Quẹt thẻ/Ví", "Grab", "Khác", "Tổng chi tiền mặt", "Nộp tiền"]}>
