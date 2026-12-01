@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import InputValidationGuard from "@/components/InputValidationGuard";
 import SessionExpiryGuard from "@/components/SessionExpiryGuard";
+import GlobalActivityIndicator from "@/components/GlobalActivityIndicator";
 import { AppShell } from "@/components/AppShell";
 import "./globals.css";
 
@@ -29,6 +30,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-[#f1f5f9] text-[#171c1f]" suppressHydrationWarning>
         <InputValidationGuard />
         <SessionExpiryGuard />
+        <GlobalActivityIndicator />
         <AppShell>{children}</AppShell>
       </body>
     </html>
