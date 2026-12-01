@@ -285,8 +285,13 @@ export default function StocktakeByLocation(props: {
   const [unitCosts, setUnitCosts] = useState<Record<string, string>>({});
   const [onlyVariance, setOnlyVariance] = useState(false);
   const visibleSheets = data.sheets.filter((sheet) => sheet.warehouseCode === activeWarehouse && inStocktakeRange(sheet.stocktakeDate, props.filter));
-  const visibleBatches = data.batches.filter((batch) => (!props.filter.warehouseCode || batch.warehouseCode === props.filter.warehouseCode) && inStocktakeRange(batch.cutoffAt, props.filter));
-  const pendingSheets = data.sheets.filter((sheet) => sheet.warehouseCode === activeWarehouse && sheet.status === STOCKTAKE_PENDING);
+  const visibleBatches = data.batches.filter((batch) => (props.filter.branchCode === "ALL" || !props.filter.branchCode || batch.branchCode.toUpperCase() === props.filter.branchCode.toUpperCase())
+    && (!props.filter.warehouseCode || batch.warehouseCode === props.filter.warehouseCode) && inStocktakeRange(batch.cutoffAt, props.filter));
+  // Duyệt gộp (cả lúc duyệt lại sau Mở lại đợt) chỉ lấy phiếu đếm Chờ duyệt trong khoảng ngày đang
+  // lọc — trước đây hiện & tự tick mọi phiếu chờ của kho bất kể ngày (khách 01/12/2026).
+  const allPendingSheets = data.sheets.filter((sheet) => sheet.warehouseCode === activeWarehouse && sheet.status === STOCKTAKE_PENDING);
+  const pendingSheets = allPendingSheets.filter((sheet) => inStocktakeRange(sheet.stocktakeDate, props.filter));
+  const hiddenPendingCount = allPendingSheets.length - pendingSheets.length;
   const selected = selectedIds === null ? pendingSheets.map((sheet) => sheet.id) : selectedIds.filter((id) => pendingSheets.some((sheet) => sheet.id === id));
   const toggleSheet = (id: string) => {
     setPreview(null);
@@ -629,8 +634,13 @@ export default function StocktakeByLocation(props: {
             Sổ sách lấy TẠI GIỜ CHỐT: mọi phiếu kho có ngày giờ chứng từ trước giờ chốt. Chứng từ giải trình (nhập/xuất bổ sung) phải lập với ngày
             giờ trước giờ chốt. Rã nguyên liệu từ doanh thu tới giờ chốt trước khi duyệt.
           </p>
+          {hiddenPendingCount > 0 && (
+            <p className="rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Còn <b>{hiddenPendingCount}</b> phiếu đếm Chờ duyệt của kho này nằm ngoài khoảng ngày đang lọc — đổi Ngày kiểm ở bộ lọc phía trên để thấy.
+            </p>
+          )}
           {pendingSheets.length === 0 ? (
-            <p className="text-sm text-slate-500">Kho này không có phiếu đếm nào đang Chờ duyệt.</p>
+            <p className="text-sm text-slate-500">{hiddenPendingCount > 0 ? "Không có phiếu đếm Chờ duyệt nào trong khoảng ngày đang lọc." : "Kho này không có phiếu đếm nào đang Chờ duyệt."}</p>
           ) : (
             <div className="space-y-1">
               {pendingSheets.map((sheet) => (
