@@ -100,7 +100,7 @@ function netByItem(docs: Array<{ transactionType: string; lines: Array<{ itemId:
   return map;
 }
 
-async function refreshDraftExplanation(sessionId: string, actor: string, sourceType: "SESSION" | "BATCH" = "SESSION") {
+export async function refreshDraftExplanation(sessionId: string, actor: string, sourceType: "SESSION" | "BATCH" = "SESSION") {
   const explanation = await prisma.stocktakeExplanation.findFirst({ where: { sourceType, sourceId: sessionId } });
   if (!explanation || explanation.status !== EXPLANATION_DRAFT) return;
   const notes = new Map(((Array.isArray(explanation.lines) ? explanation.lines : []) as unknown as ExplanationLine[]).map((line) => [line.itemId, line.explanation || ""]));

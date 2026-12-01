@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { storeLabel } from "@/lib/branch-labels";
 import { money, quantity as qty } from "@/lib/format-number";
 import { goodsGroupKey } from "@/lib/goods-group";
+import { editSummary, type CountEdit } from "@/components/inventory/StocktakeCountDetail";
 
 /**
  * BIÊN BẢN KIỂM KÊ in từ màn Giải trình kiểm kê (khách 30/10/2026: in để nhà hàng ký xác nhận).
@@ -21,6 +22,8 @@ type Detail = {
     status: string; lines: Line[]; lockedBy: string | null; lockedAt: string | null; snapshotAt: string | null;
   };
   unitCosts?: Record<string, number>;
+  /** Số kiểm sửa từ màn giải trình (khách 01/12/2026) — in kèm để đối chiếu phiếu đếm. */
+  countEdits?: Record<string, CountEdit[]>;
 };
 type BranchOption = { code: string; name: string };
 
@@ -132,7 +135,12 @@ export default function StocktakePrintPage() {
                   <td className={`py-1.5 pr-1 text-right tabular-nums font-bold ${hasVariance ? (line.variance > 0 ? "text-emerald-700" : "text-rose-700") : ""}`}>{hasVariance ? qty(line.variance) : "-"}</td>
                   <td className="py-1.5 pr-1 text-right tabular-nums">{hasVariance ? money(unitCostOf(line)) : ""}</td>
                   <td className="py-1.5 pr-1 text-right tabular-nums">{hasVariance ? money(valueOf(line)) : ""}</td>
-                  <td className="py-1.5 pl-2 whitespace-pre-wrap">{line.explanation || ""}</td>
+                  <td className="py-1.5 pl-2 whitespace-pre-wrap">
+                    {line.explanation || ""}
+                    {(detail.countEdits?.[line.itemId] || []).map((edit) => (
+                      <small key={edit.at + edit.sheetCode} className="block text-[10px] italic text-slate-500">Sửa số kiểm: {editSummary(edit, line.unit)}</small>
+                    ))}
+                  </td>
                 </tr>
               );
             })}

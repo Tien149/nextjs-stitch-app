@@ -8,6 +8,7 @@ import type { StocktakeFilter } from "@/components/inventory/stocktake-filter";
 import CopyableText from "@/components/CopyableText";
 import { money, quantity as qty } from "@/lib/format-number";
 import { goodsGroupKey } from "@/lib/goods-group";
+import StocktakeCountDetail, { editSummary, type CountEdit } from "@/components/inventory/StocktakeCountDetail";
 
 /**
  * Tab "Giải trình kiểm kê" (khách yêu cầu 03/10/2026) — xem lib/stocktake-explanation.ts.
@@ -54,6 +55,8 @@ type Detail = {
   relinkCandidates: Source[];
   /** Đơn giá tạm tính theo mặt hàng (dòng có chênh lệch) — cột Trị giá chênh lệch. */
   unitCosts?: Record<string, number>;
+  /** Số kiểm đã sửa từ màn này theo mã hàng (khách 01/12/2026). */
+  countEdits?: Record<string, CountEdit[]>;
   /** Đầu kỳ so với số kiểm đợt trước của cùng kho (khách 19/11/2026). */
   openingCheck?: { previousCode: string; previousLocked: boolean; count: number; rows: Array<{ itemId: string; itemCode: string; itemName: string; opening: number; previousCounted: number }> } | null;
 };
@@ -123,6 +126,8 @@ export default function StocktakeExplanationPanel({ sessionKey, branchOptions, w
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  /** Mã đang xem số kiểm theo phiếu đếm (bấm ô SL kiểm kê). */
+  const [countItemId, setCountItemId] = useState<string | null>(null);
   const headers = useCallback(() => sessionHeaders(sessionKey), [sessionKey]);
 
   const loadSources = useCallback(async () => {
@@ -147,8 +152,9 @@ export default function StocktakeExplanationPanel({ sessionKey, branchOptions, w
     return () => window.clearTimeout(timer);
   }, [loadSources]);
 
-  const openExplanation = async (id: string) => {
-    setMessage(null);
+  /** keepView: tải lại sau khi sửa số kiểm — giữ bộ lọc / ô tìm đang dùng. */
+  const openExplanation = async (id: string, keepView = false) => {
+    if (!keepView) setMessage(null);
     const response = await fetch(`/api/inventory?view=stocktake-explanation&id=${encodeURIComponent(id)}`, { headers: headers() });
     const payload = await response.json() as Detail & { error?: string };
     if (!response.ok) {
@@ -158,7 +164,7 @@ export default function StocktakeExplanationPanel({ sessionKey, branchOptions, w
     setDetail(payload);
     setNotes(Object.fromEntries(payload.explanation.lines.map((line) => [line.itemId, line.explanation || ""])));
     setRelinkTarget(payload.relinkCandidates[0] ? `${payload.relinkCandidates[0].sourceType}|${payload.relinkCandidates[0].sourceId}` : "");
-    setLineFilter({ group: "ALL", onlyVariance: false, onlyCounted: false, search: "" });
+    if (!keepView) setLineFilter({ group: "ALL", onlyVariance: false, onlyCounted: false, search: "" });
   };
 
   const post = async (body: object, success: string) => {
@@ -277,8 +283,8 @@ export default function StocktakeExplanationPanel({ sessionKey, branchOptions, w
     if (lineFilter.search.trim()) query.set("search", lineFilter.search.trim());
     if (lineFilter.onlyCounted) query.set("counted", "1");
     const url = `/inventory/stocktake-print?${query.toString()}`;
-    if (tab) tab.location.href = url;
-    else window.location.href = url;
+    if (tab) tab.location.assign(url);
+    else window.location.assign(url);
   };
 
   /** Xuất Excel đúng form khách: 2 hàng tiêu đề, nhóm "SL nhập / xuất trong kỳ" gộp ô. */
@@ -317,6 +323,11 @@ export default function StocktakeExplanationPanel({ sessionKey, branchOptions, w
   const bar = useFilterDraft(filters, setFilters);
   const warehouseOptions = warehouses.filter((warehouse) => bar.draft.branchCode === "ALL" || warehouse.branch === bar.draft.branchCode || !warehouse.branch);
   const sourceReopened = Boolean(detail) && detail?.source?.status !== "APPROVED";
+  /** Mở số kiểm theo phiếu đếm — lưu giải trình đang gõ trước (sửa số xong giải trình tải lại từ máy chủ). */
+  const openCountDetail = async (itemId: string) => {
+    if (editable && dirtyIds.length > 0 && !(await saveNotes())) return;
+    setCountItemId(itemId);
+  };
 
   return (
     <div className="space-y-5">
@@ -581,10 +592,27 @@ export default function StocktakeExplanationPanel({ sessionKey, branchOptions, w
                         const strong = key === "inTotal" || key === "outTotal" || key === "closing" || key === "counted";
                         return (
                           <td key={key} className={`cell text-right tabular-nums whitespace-nowrap ${strong ? "font-bold" : ""} ${key === "variance" ? tone : ""} ${group ? "" : "bg-slate-50/50"}`}>
-                            {line.notCounted && !line.countAsZero && (key === "counted" || key === "variance")
+                            {key === "counted" && !sourceReopened ? (
+                              <button
+                                type="button"
+                                className="font-bold text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900"
+                                title="Xem số kiểm theo từng phiếu đếm / vị trí — sửa đúng phiếu sai"
+                                onClick={() => void openCountDetail(line.itemId)}
+                              >
+                                {line.notCounted && !line.countAsZero ? <span className="text-xs font-normal">Không kiểm</span> : qty(value)}
+                              </button>
+                            ) : line.notCounted && !line.countAsZero && (key === "counted" || key === "variance")
                               ? (key === "counted" ? <span className="text-xs font-normal text-slate-400">Không kiểm</span> : <span className="text-slate-300">-</span>)
                               : Math.abs(value) <= 1e-9 && group ? <span className="text-slate-300">-</span> : qty(value)}
                             {line.countAsZero && key === "counted" && <small className="block text-[10px] font-normal text-slate-400">không đếm = 0</small>}
+                            {key === "counted" && (detail?.countEdits?.[line.itemId]?.length || 0) > 0 && (
+                              <small
+                                className="mt-0.5 block text-[10px] font-bold text-amber-700"
+                                title={detail!.countEdits![line.itemId].map((edit) => editSummary(edit, line.unit)).join("\n")}
+                              >
+                                đã sửa {detail!.countEdits![line.itemId].length > 1 ? `${detail!.countEdits![line.itemId].length} lần` : ""}
+                              </small>
+                            )}
                           </td>
                         );
                       })}
@@ -628,6 +656,21 @@ export default function StocktakeExplanationPanel({ sessionKey, branchOptions, w
             </table>
           </div>
         </section>
+      )}
+      {countItemId && explanation && (
+        <StocktakeCountDetail
+          sourceType={explanation.sourceType}
+          sourceId={explanation.sourceId}
+          itemId={countItemId}
+          headers={headers}
+          canEdit={canApprove && !locked && !sourceReopened}
+          onClose={() => setCountItemId(null)}
+          onSaved={async (text) => {
+            await openExplanation(explanation.id, true);
+            await loadSources();
+            setMessage({ tone: "ok", text });
+          }}
+        />
       )}
     </div>
   );

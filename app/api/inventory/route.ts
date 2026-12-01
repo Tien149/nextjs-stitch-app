@@ -29,6 +29,7 @@ import { lockBlockers, openingMismatches, unlockBlockers } from "@/lib/stocktake
 import { assertStocktakeReopenAllowed, EXPLANATION_DRAFT, EXPLANATION_LOCKED, explanationNumbersChanged, inheritedExplanationNotes, listStocktakeSources, liveSiblingExplanations, loadStocktakeSource, orphanExplanations, snapshotExplanation, stocktakeUnitCosts, type ExplanationLine, type StocktakeSourceType } from "@/lib/stocktake-explanation";
 import { compactFlowDocument, FLOW_DOCUMENT_LIMIT } from "@/lib/inventory-flow-list";
 import { postStocktakeAdjustments, resyncOpenStocktakes, resyncStocktake, resyncStocktakeBatch, unpostStocktakeAdjustments } from "@/lib/stocktake-resync";
+import { EDIT_STOCKTAKE_COUNT, countEditsOf, editStocktakeCount, loadCountDetail, loadSheetLines, type CountSourceType } from "@/lib/stocktake-count-edit";
 import { approveTransferRequest, buildTransferRequestLines, canReceiveTransfer, canSendTransfer, dispatchTransferRequest, TRANSFER_APPROVED, TRANSFER_DISPATCH_REFERENCE, TRANSFER_PENDING, TRANSFER_RETURNED, undoTransferDispatch } from "@/lib/inventory-transfer-request";
 import {
   duplicatedInTrashMessage,
@@ -946,6 +947,8 @@ export async function GET(request: Request) {
         : [];
       return NextResponse.json({
         explanation: record,
+        // Số kiểm đã sửa từ màn giải trình (khách 01/12/2026) — nhãn "đã sửa" + biên bản in.
+        countEdits: await countEditsOf(prisma as unknown as TxClient, record.sourceType as CountSourceType, record.sourceId),
         openingCheck: previous ? { previousCode: previous.sourceCode, previousLocked: previous.status === EXPLANATION_LOCKED, count: mismatches.length, rows: mismatches.slice(0, 10) } : null,
         unitCosts,
         source: source ? { status: source.status, code: source.code, cutoffAt: source.cutoffAt, approvedAt: source.approvedAt } : null,
@@ -955,6 +958,30 @@ export async function GET(request: Request) {
     }
 
     // Kết quả kiểm kê của một đợt: sổ sách tại giờ chốt, số kiểm, chênh lệch từng mặt hàng.
+    /**
+     * Số đếm của một mã theo từng phiếu đếm của đợt (khách 01/12/2026: bấm ô SL kiểm kê trên giải
+     * trình để biết phiếu nào sai, sửa ngay dòng đó) — lib/stocktake-count-edit.ts.
+     */
+    if (searchParams.get("view") === "stocktake-count-detail" || searchParams.get("view") === "stocktake-sheet-lines") {
+      const isSheet = searchParams.get("view") === "stocktake-sheet-lines";
+      const db = prisma as unknown as TxClient;
+      const payload = isSheet
+        ? await loadSheetLines(db, cleanText(searchParams.get("id")))
+        : null;
+      const sourceType = cleanText(searchParams.get("sourceType")).toUpperCase() as CountSourceType;
+      if (!isSheet && !["BATCH", "SESSION"].includes(sourceType)) businessError("Thiếu đợt kiểm kê");
+      const scope = isSheet
+        ? { branchCode: payload!.branchCode, warehouseCode: payload!.warehouseCode }
+        : sourceType === "BATCH"
+          ? await prisma.stocktakeBatch.findUnique({ where: { id: cleanText(searchParams.get("sourceId")) }, select: { branchCode: true, warehouseCode: true } })
+          : await prisma.stocktakeSession.findUnique({ where: { id: cleanText(searchParams.get("sourceId")) }, select: { branchCode: true, warehouseCode: true } });
+      if (!scope) businessError("Không tìm thấy đợt kiểm kê");
+      if (stocktakeBranchScope && !stocktakeBranchScope.includes(scope!.branchCode.toUpperCase())) businessError("Bạn không có quyền xem kiểm kê của cửa hàng này");
+      if (!inScope(scope!.warehouseCode)) businessError("Bạn không có quyền xem kiểm kê của kho này");
+      if (isSheet) return NextResponse.json(payload);
+      return NextResponse.json(await loadCountDetail(db, { sourceType, sourceId: cleanText(searchParams.get("sourceId")), itemId: cleanText(searchParams.get("itemId")) }));
+    }
+
     if (searchParams.get("view") === "stocktake-source-lines") {
       const sourceType = cleanText(searchParams.get("sourceType")).toUpperCase() as StocktakeSourceType;
       const source = await loadStocktakeSource(prisma as unknown as TxClient, sourceType, cleanText(searchParams.get("sourceId")));
@@ -1552,7 +1579,7 @@ export async function POST(request: Request) {
     const auth = requireMenuAction(
       request,
       menuHref,
-      ["APPROVE_STOCKTAKE", "RETURN_STOCKTAKE", "REOPEN_STOCKTAKE", "LOCK_STOCKTAKE_EXPLANATION", "UNLOCK_STOCKTAKE_EXPLANATION", "REFRESH_STOCKTAKE_EXPLANATION", "DELETE_STOCKTAKE_EXPLANATION"].includes(action) ? "approve" : ["REVERT_PRODUCTION", "BULK_SET_WASTE_SUBTYPE"].includes(action) ? "edit" : "create",
+      ["APPROVE_STOCKTAKE", "RETURN_STOCKTAKE", "REOPEN_STOCKTAKE", "LOCK_STOCKTAKE_EXPLANATION", "UNLOCK_STOCKTAKE_EXPLANATION", "REFRESH_STOCKTAKE_EXPLANATION", "DELETE_STOCKTAKE_EXPLANATION", "EDIT_STOCKTAKE_COUNT"].includes(action) ? "approve" : ["REVERT_PRODUCTION", "BULK_SET_WASTE_SUBTYPE"].includes(action) ? "edit" : "create",
     );
     if (!auth.ok) return auth.response;
 
@@ -1943,6 +1970,42 @@ export async function POST(request: Request) {
      * để gỡ. Xoá hẳn (không xoá mềm): khoá (sourceType, sourceId) để lại bản xoá mềm thì phiếu kiểm
      * cả kho duyệt lại cùng mã sẽ không lập lại được giải trình.
      */
+    /**
+     * Sửa số kiểm trên một dòng phiếu đếm ngay từ giải trình (khách 01/12/2026) — không mở lại đợt.
+     * body: { sourceType, sourceId, itemId, lineId? | sheetId?, quantity, reason }.
+     */
+    if (action === EDIT_STOCKTAKE_COUNT) {
+      const sourceType = cleanText(body.sourceType).toUpperCase() as CountSourceType;
+      const sourceId = cleanText(body.sourceId);
+      if (!["BATCH", "SESSION"].includes(sourceType) || !sourceId) businessError("Thiếu đợt kiểm kê");
+      const scope = sourceType === "BATCH"
+        ? await prisma.stocktakeBatch.findUnique({ where: { id: sourceId }, select: { branchCode: true, warehouseCode: true } })
+        : await prisma.stocktakeSession.findUnique({ where: { id: sourceId }, select: { branchCode: true, warehouseCode: true } });
+      if (!scope) businessError("Không tìm thấy đợt kiểm kê");
+      assertBranchAccess(auth.session, scope!.branchCode);
+      assertWarehouseAccess(auth.session, scope!.warehouseCode);
+      const result = await editStocktakeCount({
+        sourceType, sourceId,
+        itemId: cleanText(body.itemId),
+        lineId: cleanText(body.lineId) || null,
+        sheetId: cleanText(body.sheetId) || null,
+        quantity: toNumber(body.quantity),
+        reason: String(body.reason ?? "").slice(0, 500),
+        actor: auth.session.name,
+      });
+      if (result.synced.changed) await repostInventoryCogs([{ date: result.synced.date, branchCode: result.synced.branchCode }], auth.session.name);
+      await writeAuditLog({
+        session: auth.session, module: menuHref, action, entityType: sourceType === "BATCH" ? "StocktakeBatch" : "StocktakeSession",
+        entityId: sourceId, entityCode: result.sourceCode, branchCode: result.branchCode,
+        message: `${result.itemCode} · ${result.sheetCode} (${result.locationName}): ${result.from} → ${result.to} ${result.unit}`,
+        metadata: {
+          itemId: result.itemId, itemCode: result.itemCode, sheetId: result.sheetId, sheetCode: result.sheetCode,
+          locationCode: result.locationCode, locationName: result.locationName, from: result.from, to: result.to, unit: result.unit, reason: result.reason,
+        },
+      });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
     if (action === "DELETE_STOCKTAKE_EXPLANATION") {
       const record = await prisma.stocktakeExplanation.findFirst({ where: { id: cleanText(body.id) } });
       if (!record) businessError("Không tìm thấy bản giải trình kiểm kê");
