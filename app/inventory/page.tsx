@@ -4095,7 +4095,16 @@ export default function InventoryPage() {
               )}
             >
               {transferTransactions.map((row) => {
-                const crossBranch = !!row.toBranchCode && row.toBranchCode !== row.branchCode;
+                /**
+                 * Chặng "-DI" chuyển vào kho đi đường DD-<nhà hàng gửi>-<kho nhận>: phiếu không mang nhà hàng
+                 * nhận (hàng đi đường vẫn của bên gửi) — hiện theo KHO NHẬN CUỐI, nếu không bảng ghi
+                 * "Nam Mê → Nam Mê · Nội bộ" cho phiếu NME_KBEP → ASA_KBEP (khách 01/12/2026).
+                 */
+                const inTransit = (row.toWarehouseCode || "").toUpperCase().startsWith("DD-");
+                const finalWarehouse = inTransit ? (row.toWarehouseCode || "").split("-").slice(2).join("-") : row.toWarehouseCode;
+                const toBranch = (inTransit ? data.warehouses.find((warehouse) => warehouse.code.toUpperCase() === (finalWarehouse || "").toUpperCase())?.branch : null)
+                  || row.toBranchCode || row.branchCode;
+                const crossBranch = toBranch.toUpperCase() !== row.branchCode.toUpperCase();
                 return (
                   <tr key={row.id} data-doc-code={row.code} className={`border-t border-slate-100 ${row.code === focusCode ? focusRowClass : ""}`}>
                     <Cell>
@@ -4103,7 +4112,7 @@ export default function InventoryPage() {
                     </Cell>
                     <Cell>
                       <b>{warehouseText(row.warehouseCode)} → {warehouseText(row.toWarehouseCode)}</b>
-                      <small>{storeLabel(row.branchCode)} → {storeLabel(row.toBranchCode || row.branchCode)}</small>
+                      <small>{storeLabel(row.branchCode)} → {storeLabel(toBranch)}</small>
                     </Cell>
                     <Cell>{crossBranch
                       ? <span className="status bg-amber-50 text-amber-700">Liên nhà hàng</span>
@@ -4112,7 +4121,9 @@ export default function InventoryPage() {
                     <Cell>{row.lines.map((line) => `${line.item.name}: ${qty(line.quantity)} ${line.item.unit}`).join(", ")}</Cell>
                     <Cell>{crossBranch && row.internalReceivableDebtCode
                       ? <><DocLink code={row.internalReceivableDebtCode} className="font-bold" /><small>Phải trả: <DocLink code={row.internalPayableDebtCode} /></small></>
-                      : <span className="text-slate-400">-</span>}
+                      : crossBranch && inTransit
+                        ? <span className="text-xs text-slate-500">Ghi ở phiếu nhận {row.code.replace(/-DI$/, "")}</span>
+                        : <span className="text-slate-400">-</span>}
                     </Cell>
                     <Cell right><b>{money(row.lines.reduce((sum, line) => sum + line.totalCost, 0))} đ</b></Cell>
                     <Cell right>
