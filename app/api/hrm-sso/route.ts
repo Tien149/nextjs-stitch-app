@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
   if (!sessionId || !provenId || provenId !== sessionId) return toLogin();
 
   // Tài khoản phải còn hoạt động (tài khoản bị xoá mềm không tìm thấy).
-  const user = await prisma.user.findFirst({ where: { id: provenId }, select: { id: true, email: true, name: true } });
+  const user = await prisma.user.findFirst({ where: { id: provenId, isActive: true }, select: { id: true, email: true, name: true } });
   if (!user) return toLogin();
 
   const ticket = issueHrmTicket(secret, user);

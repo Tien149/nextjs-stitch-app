@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { branchAccessLabel } from "@/lib/branch-labels";
 import { hashPassword, needsRehash, verifyPassword } from "@/lib/password-hash";
 import { prisma } from "@/lib/prisma";
+import { INACTIVE_ACCOUNT_MESSAGE } from "@/lib/inactive-users";
 import { SESSION_MAX_AGE_DEFAULT, SESSION_MAX_AGE_REMEMBER, setSessionCookie } from "@/lib/session-cookie";
 import { HRM_PROOF_COOKIE, HRM_PROOF_PATH, hrmSsoSecret, signProof } from "@/lib/hrm-sso";
 
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
       email: string;
       password: string;
       name: string;
+      isActive: boolean;
       role?: { name: string; menuAccess: string[]; actions: string[] } | null;
       branchAccesses?: { branchCode: string }[] | null;
       departmentAccesses?: { departmentCode: string }[] | null;
@@ -42,6 +44,7 @@ export async function POST(request: Request) {
           email: true,
           password: true,
           name: true,
+          isActive: true,
           role: {
             select: {
               name: true,
@@ -82,6 +85,10 @@ export async function POST(request: Request) {
           { error: "Tài khoản hoặc mật khẩu không đúng." },
           { status: 401 }
         );
+      }
+      // Báo ngưng hoạt động chỉ SAU khi đúng mật khẩu, để không lộ tài khoản nào tồn tại.
+      if (dbUser.isActive === false) {
+        return NextResponse.json({ error: INACTIVE_ACCOUNT_MESSAGE }, { status: 403 });
       }
       // Mật khẩu cũ còn lưu chữ thường: đăng nhập đúng thì băm lại luôn (lib/password-hash).
       if (needsRehash(dbUser.password)) {

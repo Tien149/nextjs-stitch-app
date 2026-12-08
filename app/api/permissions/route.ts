@@ -4,6 +4,7 @@ import { hashPassword, withoutPassword } from "@/lib/password-hash";
 import { prisma } from "@/lib/prisma";
 import { softDeleteRecord } from "@/lib/soft-delete";
 import { sanitizeNotificationTypes } from "@/lib/notification-types";
+import { markUserActiveState } from "@/lib/inactive-users";
 
 const EDIT_PAST_ROLE_NAMES = new Set(["Admin", "Kế toán tổng hợp"]);
 
@@ -221,8 +222,8 @@ export async function DELETE(request: Request) {
       if (target.email.toLowerCase() === auth.session.email.toLowerCase()) {
         return NextResponse.json({ error: "Không thể xóa tài khoản bạn đang đăng nhập" }, { status: 400 });
       }
-      if (target.role?.name === "Admin") {
-        const adminCount = await prisma.user.count({ where: { role: { name: "Admin" } } });
+      if (target.role?.name === "Admin" && target.isActive) {
+        const adminCount = await prisma.user.count({ where: { role: { name: "Admin" }, isActive: true } });
         if (adminCount <= 1) {
           return NextResponse.json(
             { error: "Không thể xóa tài khoản Admin cuối cùng của hệ thống" },
@@ -274,6 +275,37 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Thiếu userId hoặc thông tin cần cập nhật" }, { status: 400 });
     }
 
+    if (body.action === "SET_USER_ACTIVE") {
+      const active = body.isActive === true;
+      const target = await prisma.user.findUnique({ where: { id: userId }, include: { role: true } });
+      if (!target) {
+        return NextResponse.json({ error: "Không tìm thấy người dùng" }, { status: 404 });
+      }
+      if (!active) {
+        if (target.email.toLowerCase() === auth.session.email.toLowerCase()) {
+          return NextResponse.json({ error: "Không thể ngưng tài khoản bạn đang đăng nhập" }, { status: 400 });
+        }
+        if (target.role?.name === "Admin" && target.isActive) {
+          const adminCount = await prisma.user.count({ where: { role: { name: "Admin" }, isActive: true } });
+          if (adminCount <= 1) {
+            return NextResponse.json(
+              { error: "Không thể ngưng tài khoản Admin cuối cùng đang hoạt động" },
+              { status: 400 },
+            );
+          }
+        }
+      }
+
+      await prisma.user.update({
+        where: { id: userId },
+        data: active
+          ? { isActive: true, deactivatedAt: null, deactivatedBy: null }
+          : { isActive: false, deactivatedAt: new Date(), deactivatedBy: auth.session.name || auth.session.email },
+      });
+      markUserActiveState(userId, active);
+      return NextResponse.json({ ok: true, isActive: active });
+    }
+
     if (body.action === "UPDATE_USER") {
       const { email, name, phone, position, password } = body;
 
@@ -300,8 +332,8 @@ export async function PATCH(request: Request) {
 
       // Không hạ quyền Admin cuối cùng, tránh khóa toàn bộ màn hình phân quyền
       const current = await prisma.user.findUnique({ where: { id: userId }, include: { role: true } });
-      if (current?.role?.name === "Admin" && current.roleId !== roleId) {
-        const adminCount = await prisma.user.count({ where: { role: { name: "Admin" } } });
+      if (current?.role?.name === "Admin" && current.isActive && current.roleId !== roleId) {
+        const adminCount = await prisma.user.count({ where: { role: { name: "Admin" }, isActive: true } });
         if (adminCount <= 1) {
           return NextResponse.json(
             { error: "Không thể đổi vai trò của tài khoản Admin cuối cùng" },

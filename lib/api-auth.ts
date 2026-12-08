@@ -13,6 +13,7 @@ import {
 } from "@/lib/auth-demo";
 import { SESSION_MAX_AGE_REMEMBER } from "@/lib/session-cookie";
 import { verifySessionValue } from "@/lib/session-token";
+import { INACTIVE_ACCOUNT_MESSAGE, isUserDeactivated } from "@/lib/inactive-users";
 
 export type ApiAuthResult =
   | { ok: true; session: DemoSession }
@@ -81,6 +82,10 @@ export function getRequestSession(request: Request): ApiAuthResult {
 
   if (!session) {
     return { ok: false, response: unauthorized() };
+  }
+  // Tài khoản bị Ngưng hoạt động ở Phân quyền: phiên đang mở cũng mất quyền ngay.
+  if (isUserDeactivated(session.id)) {
+    return { ok: false, response: unauthorized(INACTIVE_ACCOUNT_MESSAGE) };
   }
 
   return { ok: true, session };

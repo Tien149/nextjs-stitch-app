@@ -136,6 +136,7 @@ export async function GET(request: Request) {
         orderBy: { name: "asc" },
       }),
       prisma.user.findMany({
+        where: { isActive: true },
         include: { branchAccesses: true },
         orderBy: { name: "asc" },
       }),

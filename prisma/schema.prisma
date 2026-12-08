@@ -2406,6 +2406,11 @@ model User {
   departmentAccesses UserDepartmentAccess[]
   /// Phạm vi KHO (kiểm kê / nhập xuất nguyên liệu). Không có dòng nào = mọi kho của cửa hàng được gán.
   warehouseAccesses  UserWarehouseAccess[]
+  /// Ngưng hoạt động (khách 08/12/2026): khoá đăng nhập nhưng KHÔNG xoá — giữ tên trên chứng từ,
+  /// bật lại được bất cứ lúc nào. Khác deletedAt (xoá mềm, ẩn khỏi danh sách).
+  isActive           Boolean                @default(true)
+  deactivatedAt      DateTime?
+  deactivatedBy      String?
   createdAt          DateTime               @default(now())
   updatedAt          DateTime               @updatedAt
 

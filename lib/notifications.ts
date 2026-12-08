@@ -128,6 +128,7 @@ export async function resolveEntityNotifications(entityType: string, entityId: s
  */
 async function sessionsSubscribedTo(notificationType: string): Promise<DemoSession[]> {
   const users = await prisma.user.findMany({
+    where: { isActive: true },
     select: {
       id: true,
       name: true,

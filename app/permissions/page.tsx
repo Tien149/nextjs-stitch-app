@@ -32,7 +32,13 @@ type PermissionUser = {
   departmentAccesses?: { departmentCode: string }[];
   /** Phạm vi kho (kiểm kê / nhập xuất nguyên liệu). Rỗng = mọi kho của cửa hàng được gán. */
   warehouseAccesses?: { warehouseCode: string }[];
+  /** false = Ngưng hoạt động: không đăng nhập được nhưng vẫn giữ tài khoản & lịch sử. */
+  isActive?: boolean;
+  deactivatedAt?: string | null;
+  deactivatedBy?: string | null;
 };
+
+type UserStatusFilter = "ACTIVE" | "INACTIVE" | "ALL";
 
 type DepartmentOption = { code: string; name: string; branch?: string | null };
 
@@ -44,6 +50,8 @@ export default function PermissionsPage() {
   // Data states
   const [rolesList, setRolesList] = useState<RoleItem[]>([]);
   const [usersList, setUsersList] = useState<PermissionUser[]>([]);
+  const [userStatusFilter, setUserStatusFilter] = useState<UserStatusFilter>("ACTIVE");
+  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(true);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [warehouses, setWarehouses] = useState<DepartmentOption[]>([]);
@@ -367,8 +375,41 @@ export default function PermissionsPage() {
     }
   };
 
+  const activeUserCount = usersList.filter((u) => u.isActive !== false).length;
+  const inactiveUserCount = usersList.length - activeUserCount;
+  const visibleUsers = usersList.filter((u) =>
+    userStatusFilter === "ALL" ? true : userStatusFilter === "INACTIVE" ? u.isActive === false : u.isActive !== false,
+  );
+
+  const handleToggleUserActive = async (dbUser: PermissionUser) => {
+    const activate = dbUser.isActive === false;
+    const question = activate
+      ? `Kích hoạt lại tài khoản "${dbUser.name}" (${dbUser.email})? Người dùng đăng nhập lại được với mật khẩu cũ.`
+      : `Ngưng hoạt động tài khoản "${dbUser.name}" (${dbUser.email})?\n\nNgười dùng bị đăng xuất và không đăng nhập được nữa. Tài khoản, vai trò, phạm vi và tên trên chứng từ vẫn giữ nguyên — bật lại được bất cứ lúc nào.`;
+    if (!confirm(question)) return;
+
+    setTogglingUserId(dbUser.id);
+    try {
+      const res = await fetch("/api/permissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "SET_USER_ACTIVE", userId: dbUser.id, isActive: activate }),
+      });
+      const payload = await res.json();
+      if (res.ok) {
+        await loadData();
+      } else {
+        alert(payload.error || "Không đổi được trạng thái tài khoản.");
+      }
+    } catch {
+      alert("Lỗi kết nối máy chủ.");
+    } finally {
+      setTogglingUserId(null);
+    }
+  };
+
   const handleDeleteUser = async (dbUser: PermissionUser) => {
-    if (!confirm(`Xóa tài khoản "${dbUser.name}" (${dbUser.email})? Thao tác này không thể hoàn tác.`)) return;
+    if (!confirm(`Xóa tài khoản "${dbUser.name}" (${dbUser.email})? Thao tác này không thể hoàn tác.\n\nNếu chỉ muốn khoá đăng nhập (nhân viên nghỉ việc), hãy bấm nút Ngưng hoạt động thay vì xoá.`)) return;
 
     try {
       const res = await fetch(`/api/permissions?userId=${dbUser.id}`, { method: "DELETE" });
@@ -706,8 +747,23 @@ export default function PermissionsPage() {
             </div>
             <div className="flex items-center gap-3">
               <span className="text-xs bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full font-bold border border-emerald-100">
-                {usersList.length} tài khoản
+                {activeUserCount} đang hoạt động
               </span>
+              {inactiveUserCount > 0 && (
+                <span className="text-xs bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full font-bold border border-slate-200">
+                  {inactiveUserCount} ngưng
+                </span>
+              )}
+              <select
+                value={userStatusFilter}
+                onChange={(e) => setUserStatusFilter(e.target.value as UserStatusFilter)}
+                title="Lọc theo trạng thái tài khoản"
+                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
+              >
+                <option value="ACTIVE">Đang hoạt động</option>
+                <option value="INACTIVE">Ngưng hoạt động</option>
+                <option value="ALL">Tất cả</option>
+              </select>
               <ExportExcelButton fileName="danh_sach_tai_khoan" sheetName="Tai khoan" targetId="user-list-table" />
               <button
                 onClick={handleOpenCreateUserModal}
@@ -727,21 +783,29 @@ export default function PermissionsPage() {
                   <th className="px-4 py-3">Chức vụ & SĐT</th>
                   <th className="px-4 py-3">Vai trò phân công</th>
                   <th className="px-4 py-3">Phạm vi cửa hàng</th>
+                  <th className="px-4 py-3">Trạng thái</th>
                   <th className="px-4 py-3 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loadingData ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
                       Đang tải danh sách người dùng...
                     </td>
                   </tr>
+                ) : visibleUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                      {userStatusFilter === "INACTIVE" ? "Không có tài khoản nào đang ngưng hoạt động." : "Không có tài khoản nào."}
+                    </td>
+                  </tr>
                 ) : (
-                  usersList.map((dbUser) => {
+                  visibleUsers.map((dbUser) => {
                     const branches = dbUser.branchAccesses.map((branchAccess) => branchAccess.branchCode);
+                    const inactive = dbUser.isActive === false;
                     return (
-                      <tr key={dbUser.id} className="hover:bg-slate-50 transition">
+                      <tr key={dbUser.id} className={`hover:bg-slate-50 transition ${inactive ? "bg-slate-50/70 [&>td:not(:nth-last-child(-n+2))]:opacity-60" : ""}`}>
                         <td className="px-4 py-3">
                           <p className="font-bold text-slate-900">{dbUser.name}</p>
                           <p className="text-xs text-slate-500"><CopyableText value={dbUser.email} /></p>
@@ -788,7 +852,39 @@ export default function PermissionsPage() {
                           )}
                         </td>
                         <td className="px-4 py-3">
+                          {inactive ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">
+                                <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+                                Ngưng hoạt động
+                              </span>
+                              {dbUser.deactivatedAt && (
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  Từ {new Date(dbUser.deactivatedAt).toLocaleDateString("vi-VN")}
+                                  {dbUser.deactivatedBy ? ` · ${dbUser.deactivatedBy}` : ""}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                              Đang hoạt động
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              title={inactive ? "Kích hoạt lại tài khoản" : "Ngưng hoạt động (khoá đăng nhập, không xoá)"}
+                              disabled={togglingUserId === dbUser.id}
+                              onClick={() => handleToggleUserActive(dbUser)}
+                              className={`h-8 w-8 rounded-lg border grid place-items-center transition disabled:opacity-50 ${inactive
+                                ? "border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
+                                : "border-slate-200 text-slate-600 hover:bg-amber-50 hover:text-amber-700 hover:border-amber-200"}`}
+                            >
+                              <span className="material-symbols-outlined text-lg">{inactive ? "person_check" : "person_off"}</span>
+                            </button>
                             <button
                               type="button"
                               title="Chỉnh sửa thông tin tài khoản"
