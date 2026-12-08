@@ -112,15 +112,40 @@ const emptyRequestRow = (): RequestRow => ({ uid: `row-${++requestRowSeq}`, item
  * Danh sách mặt hàng trên thẻ PR / PO thu gọn thành "N mặt hàng" (khách 21/10/2026: đơn 40+ dòng
  * kéo dài cả màn hình) — bấm Xem để mở đủ.
  */
-function LinesPreview({ items, className = "text-xs text-slate-500" }: { items: string[]; className?: string }) {
+/** Tình trạng về hàng của một dòng: đủ / một phần / chưa về (theo số đã nhận ở các lần Nhận hàng). */
+type Arrival = "full" | "partial" | "none";
+const arrivalOf = (ordered: number, received: number): Arrival => (received >= ordered - 1e-6 && ordered > 0 ? "full" : received > 1e-6 ? "partial" : "none");
+const ARRIVAL_MARK: Record<Arrival, { icon: string; cls: string; title: string }> = {
+  full: { icon: "✓", cls: "text-emerald-600", title: "Đã về đủ" },
+  partial: { icon: "◐", cls: "text-amber-600", title: "Về một phần" },
+  none: { icon: "○", cls: "text-slate-400", title: "Chưa về" },
+};
+
+/**
+ * Danh sách mặt hàng thu gọn. {@code marks} (khách 08/12/2026: "mục order hàng nên bổ sung thêm dấu tích hàng đã về để dễ kiểm tra hàng nào
+ * đã về và hàng nào chưa"): mỗi mặt hàng có dấu ✓ đã về đủ / ◐ về một phần / ○ chưa về, kèm "Đã về x/y mặt hàng"; bấm Xem là liệt kê từng dòng.
+ */
+function LinesPreview({ items, marks, className = "text-xs text-slate-500" }: { items: string[]; marks?: (Arrival | null)[]; className?: string }) {
   const [open, setOpen] = useState(false);
+  const tracked = marks ? marks.filter((m): m is Arrival => m != null) : [];
+  const full = tracked.filter((m) => m === "full").length;
   return (
     <span className={`block ${className}`}>
       <b className="text-slate-600">{items.length} mặt hàng</b>
+      {tracked.length > 0 && (
+        <span className={`ml-2 font-semibold ${full === tracked.length ? "text-emerald-700" : full > 0 || tracked.some((m) => m === "partial") ? "text-amber-700" : "text-slate-500"}`}>
+          {full === tracked.length ? "✓ Đã về đủ" : `Đã về ${full}/${tracked.length}`}
+        </span>
+      )}
       {items.length > 0 && (
         <button type="button" onClick={() => setOpen(!open)} className="ml-2 font-semibold text-blue-700 hover:underline">{open ? "Thu gọn" : "Xem"}</button>
       )}
-      {open && <span className="block mt-1">{items.join(", ")}</span>}
+      {open && (marks
+        ? <span className="block mt-1 space-y-0.5">{items.map((it, i) => {
+          const m = marks[i];
+          return <span key={i} className="flex gap-1.5">{m ? <span className={`w-4 shrink-0 font-bold ${ARRIVAL_MARK[m].cls}`} title={ARRIVAL_MARK[m].title}>{ARRIVAL_MARK[m].icon}</span> : <span className="w-4 shrink-0" />}<span className={m === "full" ? "text-slate-500" : "text-slate-700"}>{it}</span></span>;
+        })}</span>
+        : <span className="block mt-1">{items.join(", ")}</span>)}
     </span>
   );
 }
@@ -207,6 +232,25 @@ export default function ProcurementPage() {
   /** Ô số liệu đầu màn (view=stats) theo cửa hàng của bộ lọc tab đang mở. */
   const [stats, setStats] = useState<{ branchCode: string; requests: number; waitingRequests: number; ordersByStatus: Record<string, number> } | null>(null);
   const [orderList, setOrderList] = useState<{ rows: PurchaseOrder[]; truncated: boolean } | null>(null);
+  /** Dòng PR → đã về chưa, theo các dòng PO (chưa huỷ) sinh từ dòng PR đó. PR chưa lên PO nào thì không hiện dấu. */
+  const requestLineArrival = useMemo(() => {
+    const m = new Map<string, { ordered: number; received: number }>();
+    for (const o of data.orders) {
+      if (o.status === "CANCELLED") continue;
+      for (const l of o.lines) {
+        if (!l.requestLineId) continue;
+        const x = m.get(l.requestLineId) || { ordered: 0, received: 0 };
+        x.ordered += l.orderedQuantity;
+        x.received += l.receivedQuantity;
+        m.set(l.requestLineId, x);
+      }
+    }
+    return m;
+  }, [data.orders]);
+  const requestArrivals = (request: PurchaseRequest): (Arrival | null)[] | undefined => {
+    const list = request.lines.map((line) => { const x = requestLineArrival.get(line.id); return x ? arrivalOf(x.ordered, x.received) : null; });
+    return list.some((x) => x != null) ? list : undefined;
+  };
 
   /** Đề nghị mua hàng / báo giá / đơn mua hàng đang được sửa. */
   const [editingRequest, setEditingRequest] = useState<PurchaseRequest | null>(null);
@@ -1663,7 +1707,7 @@ export default function ProcurementPage() {
                     <span className={`status ${requestStatusStyle(request.status)} shrink-0`}>{requestStatusText(request)}</span>
                   </div>
                   <p className="text-sm text-slate-700">{request.reason}{request.warehouseCode ? <span className="text-xs text-slate-500"> · Kho {request.warehouseCode}</span> : null}{request.supplierName ? <span className="text-xs text-slate-500"> · NCC {request.supplierName}</span> : null}</p>
-                  <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.note ? ` · ${line.note}` : ""}`)} />
+                  <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.note ? ` · ${line.note}` : ""}`)} marks={requestArrivals(request)} />
                   {requestOrderLinks(request)}
                   {request.status === "REJECTED" && <p className="text-xs text-rose-700">Thu mua từ chối{request.rejectReason ? `: ${request.rejectReason}` : ""} — bấm Sửa để chỉnh và gửi lại, hoặc Huỷ phiếu.</p>}
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100">
@@ -1719,7 +1763,7 @@ export default function ProcurementPage() {
                   </td>
                   <td className="cell">
                     <b>{request.reason}</b>
-                    <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.imageUrl ? " · có hình" : ""}${line.note ? ` · ${line.note}` : ""}`)} />
+                    <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.imageUrl ? " · có hình" : ""}${line.note ? ` · ${line.note}` : ""}`)} marks={requestArrivals(request)} />
                   </td>
                   <td className="cell text-right font-semibold">
                     {money(requestTotal(request))} đ
@@ -1937,7 +1981,7 @@ export default function ProcurementPage() {
                 <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
                   <div className="min-w-0">
                     <b><CopyableText value={request.code} /> — {request.reason}</b>
-                    <LinesPreview items={request.lines.map((line) => `${line.item.name} (${qtyText(line.quantity, line)})${line.note ? ` · ${line.note}` : ""}`)} />
+                    <LinesPreview items={request.lines.map((line) => `${line.item.name} (${qtyText(line.quantity, line)})${line.note ? ` · ${line.note}` : ""}`)} marks={requestArrivals(request)} />
                   </div>
                   <span className={`status ${requestStatusStyle(request.status)} shrink-0`}>{requestStatusText(request)}</span>
                 </div>
@@ -2157,7 +2201,8 @@ export default function ProcurementPage() {
                     <span className={`status ${orderStatusStyle(order.status)} shrink-0`}>{orderStatusText(order)}</span>
                   </div>
                   <p className="text-sm font-semibold text-slate-800">{order.supplierName}</p>
-                  <LinesPreview items={order.lines.map((line) => `${line.item.name} (${qty(toPurchaseQuantity(line.receivedQuantity, line))}/${qtyText(line.orderedQuantity, line)})`)} />
+                  <LinesPreview items={order.lines.map((line) => `${line.item.name} (${qty(toPurchaseQuantity(line.receivedQuantity, line))}/${qtyText(line.orderedQuantity, line)})`)}
+                    marks={order.status === "CANCELLED" ? undefined : order.lines.map((line) => arrivalOf(line.orderedQuantity, line.receivedQuantity))} />
                   {orderReceiptLinks(order)}
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100">
                     <div>
@@ -2225,7 +2270,8 @@ export default function ProcurementPage() {
                   </td>
                   <td className="cell">
                     <b>{order.supplierName}</b>
-                    <LinesPreview items={order.lines.map((line) => `${line.item.name} (${qty(toPurchaseQuantity(line.receivedQuantity, line))}/${qtyText(line.orderedQuantity, line)})`)} />
+                    <LinesPreview items={order.lines.map((line) => `${line.item.name} (${qty(toPurchaseQuantity(line.receivedQuantity, line))}/${qtyText(line.orderedQuantity, line)})`)}
+                    marks={order.status === "CANCELLED" ? undefined : order.lines.map((line) => arrivalOf(line.orderedQuantity, line.receivedQuantity))} />
                   </td>
                   <td className="cell">
                     <b>{storeLabel(order.branchCode)}</b>
