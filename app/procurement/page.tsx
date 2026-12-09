@@ -131,9 +131,20 @@ const ARRIVAL_MARK: Record<Arrival, { icon: string; cls: string; title: string }
 function LinesPreview({ items, marks, notes, onToggle, onAllArrived, className = "text-xs text-slate-500" }: {
   items: string[]; marks?: (Arrival | null)[]; notes?: (string | undefined)[];
   /** Bấm dấu để tích / bỏ tích hàng đã về (khách 09/12/2026); không truyền = chỉ xem. */
-  onToggle?: (index: number) => void; onAllArrived?: () => void; className?: string;
+  onToggle?: (index: number) => Promise<boolean | undefined> | void; onAllArrived?: () => void; className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  /**
+   * Khách 09/12/2026 (điện thoại): "tick từng dòng không được, tick tất cả thì được" — ô tick 20px khó bấm, bấm vào tên
+   * mặt hàng không có tác dụng, và lúc lưu không có dấu hiệu gì tại dòng. Giờ bấm cả dòng là tích, dòng hiện Đang lưu / Đã lưu.
+   */
+  const [rowState, setRowState] = useState<{ index: number; state: "saving" | "saved" | "failed" } | null>(null);
+  const toggleRow = async (i: number) => {
+    if (!onToggle || rowState?.state === "saving") return;
+    setRowState({ index: i, state: "saving" });
+    const ok = await onToggle(i);
+    setRowState(ok === false ? { index: i, state: "failed" } : ok === undefined ? null : { index: i, state: "saved" });
+  };
   const tracked = marks ? marks.filter((m): m is Arrival => m != null) : [];
   const full = tracked.filter((m) => m === "full" || m === "arrived").length;
   const notInStock = tracked.filter((m) => m === "arrived").length;
@@ -154,12 +165,21 @@ function LinesPreview({ items, marks, notes, onToggle, onAllArrived, className =
           const m = marks[i];
           const title = m ? `${ARRIVAL_MARK[m].title}${notes?.[i] ? ` — ${notes[i]}` : ""}` : "";
           const icon = m ? <span className={`font-bold ${ARRIVAL_MARK[m].cls}`}>{ARRIVAL_MARK[m].icon}</span> : null;
-          return <span key={i} className="flex items-start gap-1.5">
-            {m && onToggle && m !== "full"
-              ? <button type="button" onClick={() => onToggle(i)} title={m === "arrived" ? `${title} · bấm để bỏ tích` : "Bấm để tích hàng đã về"}
-                className="w-5 h-5 shrink-0 grid place-items-center rounded border border-slate-300 bg-white hover:border-blue-500">{icon}</button>
-              : <span className="w-5 shrink-0 text-center" title={title}>{icon}</span>}
-            <span className={m === "full" ? "text-slate-500" : "text-slate-700"}>{it}{m === "arrived" && notes?.[i] && <span className="block text-[11px] text-blue-700">Đã về — {notes[i]}</span>}</span>
+          const text = <span className={m === "full" ? "text-slate-500" : "text-slate-700"}>{it}{m === "arrived" && notes?.[i] && <span className="block text-[11px] text-blue-700">Đã về — {notes[i]}</span>}
+            {rowState?.index === i && <span className={`block text-[11px] font-semibold ${rowState.state === "failed" ? "text-rose-700" : rowState.state === "saved" ? "text-emerald-700" : "text-slate-500"}`}>
+              {rowState.state === "saving" ? "Đang lưu…" : rowState.state === "saved" ? "Đã lưu" : "Chưa lưu được — xem thông báo đầu trang"}</span>}</span>;
+          if (m && onToggle && m !== "full") {
+            const saving = rowState?.index === i && rowState.state === "saving";
+            return <button key={i} type="button" onClick={() => void toggleRow(i)} disabled={rowState?.state === "saving"} aria-pressed={m === "arrived"}
+              title={m === "arrived" ? `${title} · bấm để bỏ tích` : "Bấm để tích hàng đã về"}
+              className="flex w-full items-start gap-2 min-h-9 py-1 px-1 -mx-1 rounded text-left hover:bg-blue-50 active:bg-blue-100 disabled:opacity-60">
+              <span className="w-6 h-6 shrink-0 grid place-items-center rounded border border-slate-300 bg-white">{saving ? <span className="text-slate-400">…</span> : icon}</span>
+              {text}
+            </button>;
+          }
+          return <span key={i} className="flex items-start gap-2 py-1">
+            <span className="w-6 shrink-0 text-center" title={title}>{icon}</span>
+            {text}
           </span>;
         })}
           {onAllArrived && marks.some((m) => m === "partial" || m === "none") && (
@@ -742,8 +762,8 @@ export default function ProcurementPage() {
   /** Tích / bỏ tích hàng đã về (khách 09/12/2026) — phiếu nhập kho lập sau vẫn tự thành "đã nhập kho". */
   const orderTickable = (order: PurchaseOrder) => canCreate && !["CANCELLED", "RECEIVED", "REJECTED", "COMPLETED"].includes(order.status) && !order.closedAt;
   const markArrived = async (order: PurchaseOrder, lines: OrderLine[], arrived: boolean) => {
-    if (!arrived && !window.confirm(`Bỏ tích "đã về" cho ${lines.map((line) => line.item.name).join(", ")}?`)) return;
-    await send("PATCH", { action: "MARK_ARRIVED", orderId: order.id, lineIds: lines.map((line) => line.id), arrived },
+    if (!arrived && !window.confirm(`Bỏ tích "đã về" cho ${lines.map((line) => line.item.name).join(", ")}?`)) return undefined;
+    return send("PATCH", { action: "MARK_ARRIVED", orderId: order.id, lineIds: lines.map((line) => line.id), arrived },
       arrived ? `Đã tích ${lines.length} mặt hàng đã về (${order.code}).` : `Đã bỏ tích (${order.code}).`);
   };
   const orderMarkProps = (order: PurchaseOrder) => {
@@ -753,7 +773,7 @@ export default function ProcurementPage() {
     if (!orderTickable(order)) return { marks, notes };
     return {
       marks, notes,
-      onToggle: (i: number) => void markArrived(order, [order.lines[i]], marks[i] !== "arrived"),
+      onToggle: (i: number) => markArrived(order, [order.lines[i]], marks[i] !== "arrived"),
       onAllArrived: () => void markArrived(order, order.lines.filter((_, i) => marks[i] === "partial" || marks[i] === "none"), true),
     };
   };
@@ -769,19 +789,21 @@ export default function ProcurementPage() {
     });
     const tick = async (requestLineIds: string[], arrived: boolean) => {
       const pairs = requestLineIds.flatMap(poLines).filter(({ line }) => line.receivedQuantity < line.orderedQuantity - 1e-6);
-      if (pairs.length === 0) return;
-      if (!arrived && !window.confirm(`Bỏ tích "đã về" cho ${pairs.map(({ line }) => line.item.name).join(", ")}?`)) return;
+      if (pairs.length === 0) return undefined;
+      if (!arrived && !window.confirm(`Bỏ tích "đã về" cho ${pairs.map(({ line }) => line.item.name).join(", ")}?`)) return undefined;
       const byOrder = new Map<string, { order: PurchaseOrder; lines: OrderLine[] }>();
       for (const { order, line } of pairs) (byOrder.get(order.id) || byOrder.set(order.id, { order, lines: [] }).get(order.id)!).lines.push(line);
+      let ok = true;
       for (const { order, lines } of byOrder.values())
-        await send("PATCH", { action: "MARK_ARRIVED", orderId: order.id, lineIds: lines.map((line) => line.id), arrived },
-          arrived ? `Đã tích ${lines.length} mặt hàng đã về (${order.code}).` : `Đã bỏ tích (${order.code}).`);
+        ok = (await send("PATCH", { action: "MARK_ARRIVED", orderId: order.id, lineIds: lines.map((line) => line.id), arrived },
+          arrived ? `Đã tích ${lines.length} mặt hàng đã về (${order.code}).` : `Đã bỏ tích (${order.code}).`)) && ok;
+      return ok;
     };
     const tickable = request.lines.map((rl) => poLines(rl.id).length > 0);
     if (!tickable.some(Boolean)) return { marks, notes };
     return {
       marks, notes,
-      onToggle: (i: number) => { if (tickable[i]) void tick([request.lines[i].id], marks[i] !== "arrived"); },
+      onToggle: (i: number) => (tickable[i] ? tick([request.lines[i].id], marks[i] !== "arrived") : undefined),
       onAllArrived: () => void tick(request.lines.filter((_, i) => marks[i] === "partial" || marks[i] === "none").map((rl) => rl.id), true),
     };
   };
