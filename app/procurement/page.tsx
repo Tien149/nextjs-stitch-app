@@ -42,7 +42,7 @@ type RequestLine = UnitFields & { id: string; itemId: string; quantity: number; 
 type QuoteLine = UnitFields & { itemId: string; quantity: number; unitCost: number; vatRate?: number | null; item?: Item };
 type Quote = { id: string; supplierCode: string; supplierName: string; totalAmount: number; deliveryDays: number | null; paymentTerms: string | null; isSelected: boolean; note: string | null; lines: QuoteLine[] };
 type PurchaseRequest = { id: string; code: string; requestDate: string; branchCode: string; departmentCode: string | null; warehouseCode?: string | null; supplierCode?: string | null; supplierName?: string | null; rejectReason?: string | null; requestedBy: string; neededDate: string | null; reason: string; status: string; approvedAt: string | null; note: string | null; lines: RequestLine[]; quotes: Quote[]; orders?: Array<{ id: string; code: string; status: string; closedAt?: string | null; lines?: Array<{ requestLineId: string | null }> }> };
-type OrderLine = UnitFields & { id: string; itemId: string; orderedQuantity: number; receivedQuantity: number; unitCost: number; imageUrl: string | null; requestLineId?: string | null; item: Item };
+type OrderLine = UnitFields & { id: string; itemId: string; orderedQuantity: number; receivedQuantity: number; unitCost: number; imageUrl: string | null; requestLineId?: string | null; arrivedAt?: string | null; arrivedBy?: string | null; item: Item };
 type PurchaseOrder = { id: string; code: string; requestId: string | null; orderDate: string; supplierCode: string; supplierName: string; branchCode: string; departmentCode: string | null; warehouseCode: string; expectedDate: string | null; status: string; approvedAt: string | null; note: string | null; totalAmount: number; shareToken: string | null; lines: OrderLine[]; payable: { outstandingAmount: number } | null; request?: { code: string } | null; receiptCodes?: string[]; closedAt?: string | null; closedBy?: string | null; closeReason?: string | null };
 type Data = { items: Item[]; requests: PurchaseRequest[]; orders: PurchaseOrder[]; departments: MasterItem[]; itemGroups: MasterItem[]; warehouses: MasterItem[]; assetGroups: MasterItem[]; templates: PurchaseTemplate[]; suppliers: Supplier[]; priceSuggestions: Record<string, PriceSuggestion> };
 /** Chứng từ mua hàng đang chờ xác nhận xoá. */
@@ -113,10 +113,13 @@ const emptyRequestRow = (): RequestRow => ({ uid: `row-${++requestRowSeq}`, item
  * kéo dài cả màn hình) — bấm Xem để mở đủ.
  */
 /** Tình trạng về hàng của một dòng: đủ / một phần / chưa về (theo số đã nhận ở các lần Nhận hàng). */
-type Arrival = "full" | "partial" | "none";
-const arrivalOf = (ordered: number, received: number): Arrival => (received >= ordered - 1e-6 && ordered > 0 ? "full" : received > 1e-6 ? "partial" : "none");
+type Arrival = "full" | "arrived" | "partial" | "none";
+/** {@code arrived}: nhà hàng đã tích "hàng đã về" nhưng chưa nhập đủ kho (khách 09/12/2026 — phiếu nhập hay lập sau). */
+const arrivalOf = (ordered: number, received: number, ticked = false): Arrival =>
+  (received >= ordered - 1e-6 && ordered > 0 ? "full" : ticked ? "arrived" : received > 1e-6 ? "partial" : "none");
 const ARRIVAL_MARK: Record<Arrival, { icon: string; cls: string; title: string }> = {
-  full: { icon: "✓", cls: "text-emerald-600", title: "Đã về đủ" },
+  full: { icon: "✓", cls: "text-emerald-600", title: "Đã nhập kho đủ" },
+  arrived: { icon: "✓", cls: "text-blue-600", title: "Đã về (chưa nhập kho)" },
   partial: { icon: "◐", cls: "text-amber-600", title: "Về một phần" },
   none: { icon: "○", cls: "text-slate-400", title: "Chưa về" },
 };
@@ -125,16 +128,22 @@ const ARRIVAL_MARK: Record<Arrival, { icon: string; cls: string; title: string }
  * Danh sách mặt hàng thu gọn. {@code marks} (khách 08/12/2026: "mục order hàng nên bổ sung thêm dấu tích hàng đã về để dễ kiểm tra hàng nào
  * đã về và hàng nào chưa"): mỗi mặt hàng có dấu ✓ đã về đủ / ◐ về một phần / ○ chưa về, kèm "Đã về x/y mặt hàng"; bấm Xem là liệt kê từng dòng.
  */
-function LinesPreview({ items, marks, className = "text-xs text-slate-500" }: { items: string[]; marks?: (Arrival | null)[]; className?: string }) {
+function LinesPreview({ items, marks, notes, onToggle, onAllArrived, className = "text-xs text-slate-500" }: {
+  items: string[]; marks?: (Arrival | null)[]; notes?: (string | undefined)[];
+  /** Bấm dấu để tích / bỏ tích hàng đã về (khách 09/12/2026); không truyền = chỉ xem. */
+  onToggle?: (index: number) => void; onAllArrived?: () => void; className?: string;
+}) {
   const [open, setOpen] = useState(false);
   const tracked = marks ? marks.filter((m): m is Arrival => m != null) : [];
-  const full = tracked.filter((m) => m === "full").length;
+  const full = tracked.filter((m) => m === "full" || m === "arrived").length;
+  const notInStock = tracked.filter((m) => m === "arrived").length;
   return (
     <span className={`block ${className}`}>
       <b className="text-slate-600">{items.length} mặt hàng</b>
       {tracked.length > 0 && (
         <span className={`ml-2 font-semibold ${full === tracked.length ? "text-emerald-700" : full > 0 || tracked.some((m) => m === "partial") ? "text-amber-700" : "text-slate-500"}`}>
           {full === tracked.length ? "✓ Đã về đủ" : `Đã về ${full}/${tracked.length}`}
+          {notInStock > 0 && <span className="ml-1 font-normal text-blue-700">({notInStock} chưa nhập kho)</span>}
         </span>
       )}
       {items.length > 0 && (
@@ -143,8 +152,19 @@ function LinesPreview({ items, marks, className = "text-xs text-slate-500" }: { 
       {open && (marks
         ? <span className="block mt-1 space-y-0.5">{items.map((it, i) => {
           const m = marks[i];
-          return <span key={i} className="flex gap-1.5">{m ? <span className={`w-4 shrink-0 font-bold ${ARRIVAL_MARK[m].cls}`} title={ARRIVAL_MARK[m].title}>{ARRIVAL_MARK[m].icon}</span> : <span className="w-4 shrink-0" />}<span className={m === "full" ? "text-slate-500" : "text-slate-700"}>{it}</span></span>;
-        })}</span>
+          const title = m ? `${ARRIVAL_MARK[m].title}${notes?.[i] ? ` — ${notes[i]}` : ""}` : "";
+          const icon = m ? <span className={`font-bold ${ARRIVAL_MARK[m].cls}`}>{ARRIVAL_MARK[m].icon}</span> : null;
+          return <span key={i} className="flex items-start gap-1.5">
+            {m && onToggle && m !== "full"
+              ? <button type="button" onClick={() => onToggle(i)} title={m === "arrived" ? `${title} · bấm để bỏ tích` : "Bấm để tích hàng đã về"}
+                className="w-5 h-5 shrink-0 grid place-items-center rounded border border-slate-300 bg-white hover:border-blue-500">{icon}</button>
+              : <span className="w-5 shrink-0 text-center" title={title}>{icon}</span>}
+            <span className={m === "full" ? "text-slate-500" : "text-slate-700"}>{it}{m === "arrived" && notes?.[i] && <span className="block text-[11px] text-blue-700">Đã về — {notes[i]}</span>}</span>
+          </span>;
+        })}
+          {onAllArrived && marks.some((m) => m === "partial" || m === "none") && (
+            <button type="button" onClick={onAllArrived} className="mt-1 font-semibold text-blue-700 hover:underline">✓ Tích tất cả đã về</button>
+          )}</span>
         : <span className="block mt-1">{items.join(", ")}</span>)}
     </span>
   );
@@ -234,21 +254,22 @@ export default function ProcurementPage() {
   const [orderList, setOrderList] = useState<{ rows: PurchaseOrder[]; truncated: boolean } | null>(null);
   /** Dòng PR → đã về chưa, theo các dòng PO (chưa huỷ) sinh từ dòng PR đó. PR chưa lên PO nào thì không hiện dấu. */
   const requestLineArrival = useMemo(() => {
-    const m = new Map<string, { ordered: number; received: number }>();
+    const m = new Map<string, { ordered: number; received: number; ticked: boolean }>();
     for (const o of data.orders) {
       if (o.status === "CANCELLED") continue;
       for (const l of o.lines) {
         if (!l.requestLineId) continue;
-        const x = m.get(l.requestLineId) || { ordered: 0, received: 0 };
+        const x = m.get(l.requestLineId) || { ordered: 0, received: 0, ticked: true };
         x.ordered += l.orderedQuantity;
         x.received += l.receivedQuantity;
+        x.ticked = x.ticked && (!!l.arrivedAt || l.receivedQuantity >= l.orderedQuantity - 1e-6);
         m.set(l.requestLineId, x);
       }
     }
     return m;
   }, [data.orders]);
   const requestArrivals = (request: PurchaseRequest): (Arrival | null)[] | undefined => {
-    const list = request.lines.map((line) => { const x = requestLineArrival.get(line.id); return x ? arrivalOf(x.ordered, x.received) : null; });
+    const list = request.lines.map((line) => { const x = requestLineArrival.get(line.id); return x ? arrivalOf(x.ordered, x.received, x.ticked) : null; });
     return list.some((x) => x != null) ? list : undefined;
   };
 
@@ -717,6 +738,24 @@ export default function ProcurementPage() {
     const reason = window.prompt(`Hoàn tất ${order.code} — không nhận tiếp phần còn thiếu?\n${short.join("\n")}\n\nPO thành Hoàn tất với số đã nhận (kho, công nợ giữ nguyên), không còn hiện ở Nhập kho; PR nguồn tự Hoàn tất khi mọi PO xong.\n\nLý do (không bắt buộc):`, "");
     if (reason === null) return;
     await send("PATCH", { action: "CLOSE_ORDER", orderId: order.id, reason }, `Đã hoàn tất ${order.code}.`);
+  };
+  /** Tích / bỏ tích hàng đã về (khách 09/12/2026) — phiếu nhập kho lập sau vẫn tự thành "đã nhập kho". */
+  const orderTickable = (order: PurchaseOrder) => canCreate && !!order.approvedAt && ["APPROVED", "PARTIALLY_RECEIVED"].includes(order.status) && !order.closedAt;
+  const markArrived = async (order: PurchaseOrder, lines: OrderLine[], arrived: boolean) => {
+    if (!arrived && !window.confirm(`Bỏ tích "đã về" cho ${lines.map((line) => line.item.name).join(", ")}?`)) return;
+    await send("PATCH", { action: "MARK_ARRIVED", orderId: order.id, lineIds: lines.map((line) => line.id), arrived },
+      arrived ? `Đã tích ${lines.length} mặt hàng đã về (${order.code}).` : `Đã bỏ tích (${order.code}).`);
+  };
+  const orderMarkProps = (order: PurchaseOrder) => {
+    if (order.status === "CANCELLED") return {};
+    const notes = order.lines.map((line) => (line.arrivedAt ? `${line.arrivedBy || ""} ${new Date(line.arrivedAt).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`.trim() : undefined));
+    const marks = order.lines.map((line) => arrivalOf(line.orderedQuantity, line.receivedQuantity, !!line.arrivedAt));
+    if (!orderTickable(order)) return { marks, notes };
+    return {
+      marks, notes,
+      onToggle: (i: number) => void markArrived(order, [order.lines[i]], marks[i] !== "arrived"),
+      onAllArrived: () => void markArrived(order, order.lines.filter((_, i) => marks[i] === "partial" || marks[i] === "none"), true),
+    };
   };
   const reopenOrder = async (order: PurchaseOrder) => {
     if (!window.confirm(`Mở lại ${order.code} để nhận tiếp phần còn thiếu?`)) return;
@@ -2202,7 +2241,7 @@ export default function ProcurementPage() {
                   </div>
                   <p className="text-sm font-semibold text-slate-800">{order.supplierName}</p>
                   <LinesPreview items={order.lines.map((line) => `${line.item.name} (${qty(toPurchaseQuantity(line.receivedQuantity, line))}/${qtyText(line.orderedQuantity, line)})`)}
-                    marks={order.status === "CANCELLED" ? undefined : order.lines.map((line) => arrivalOf(line.orderedQuantity, line.receivedQuantity))} />
+                    {...orderMarkProps(order)} />
                   {orderReceiptLinks(order)}
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100">
                     <div>
@@ -2271,7 +2310,7 @@ export default function ProcurementPage() {
                   <td className="cell">
                     <b>{order.supplierName}</b>
                     <LinesPreview items={order.lines.map((line) => `${line.item.name} (${qty(toPurchaseQuantity(line.receivedQuantity, line))}/${qtyText(line.orderedQuantity, line)})`)}
-                    marks={order.status === "CANCELLED" ? undefined : order.lines.map((line) => arrivalOf(line.orderedQuantity, line.receivedQuantity))} />
+                    {...orderMarkProps(order)} />
                   </td>
                   <td className="cell">
                     <b>{storeLabel(order.branchCode)}</b>

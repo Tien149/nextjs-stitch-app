@@ -1409,6 +1409,33 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ ok: true, shareToken });
     }
 
+    /**
+     * Tích / bỏ tích "hàng đã về" cho dòng PO (khách 09/12/2026): nhà hàng nhận hàng nhưng phiếu nhập kho lập sau.
+     * Người lập được đề nghị mua (quyền tạo) tích được; chỉ là dấu theo dõi, không đụng kho / công nợ. Dòng đã nhập
+     * đủ kho thì không cần tích (tự hiện đã về).
+     */
+    if (action === "MARK_ARRIVED") {
+      const markAuth = requireMenuAction(request, menuHref, "create");
+      if (!markAuth.ok) return markAuth.response;
+      const orderId = cleanText(body.orderId);
+      const arrived = body.arrived !== false;
+      const lineIds = Array.isArray(body.lineIds) ? (body.lineIds as unknown[]).map((x) => cleanText(x)).filter(Boolean) : [];
+      const order = await prisma.purchaseOrder.findUnique({ where: { id: orderId }, include: { lines: { include: { item: true } } } });
+      if (!order || order.deletedAt) businessError("Không tìm thấy PO");
+      assertBranchAccess(markAuth.session, order.branchCode);
+      if (!order.approvedAt || !["APPROVED", "PARTIALLY_RECEIVED"].includes(order.status) || order.closedAt) {
+        businessError(`${order.code} đang ở trạng thái ${order.status} — chỉ tích hàng đã về cho PO đã duyệt, chưa nhận xong.`);
+      }
+      const targets = order.lines.filter((line) => (lineIds.length === 0 || lineIds.includes(line.id)) && line.receivedQuantity < line.orderedQuantity - 1e-6);
+      if (targets.length === 0) businessError("Không có mặt hàng nào cần tích (đã nhập đủ kho hoặc không thuộc PO này).");
+      await prisma.purchaseOrderLine.updateMany({
+        where: { id: { in: targets.map((line) => line.id) } },
+        data: arrived ? { arrivedAt: new Date(), arrivedBy: markAuth.session.name } : { arrivedAt: null, arrivedBy: null },
+      });
+      await writeAuditLog({ session: markAuth.session, module: "PROCUREMENT", action: arrived ? "MARK_ARRIVED" : "UNMARK_ARRIVED", entityType: "PurchaseOrder", entityId: order.id, entityCode: order.code, branchCode: order.branchCode, metadata: { items: targets.map((line) => line.item.name) } });
+      return NextResponse.json({ ok: true, count: targets.length });
+    }
+
     const auth = requireMenuAction(request, menuHref, "edit");
     if (!auth.ok) return auth.response;
     /**
