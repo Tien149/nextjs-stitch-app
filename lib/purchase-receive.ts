@@ -20,7 +20,7 @@ import { assertWarehouseAccess } from "@/lib/warehouse-scope";
 
 /** Phần chung của một dòng PO tạo mới lúc nhận hàng (dòng thêm ngay trên phiếu nhận). */
 function receiveLineTemplate(orderId: string) {
-  return { orderId, receivedQuantity: 0, imageUrl: null as string | null, requestLineId: null as string | null };
+  return { orderId, receivedQuantity: 0, imageUrl: null as string | null, requestLineId: null as string | null, arrivedAt: null as Date | null, arrivedBy: null as string | null };
 }
 
 /**
