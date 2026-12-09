@@ -1423,8 +1423,9 @@ export async function PATCH(request: Request) {
       const order = await prisma.purchaseOrder.findUnique({ where: { id: orderId }, include: { lines: { include: { item: true } } } });
       if (!order || order.deletedAt) businessError("Không tìm thấy PO");
       assertBranchAccess(markAuth.session, order.branchCode);
-      if (!order.approvedAt || !["APPROVED", "PARTIALLY_RECEIVED"].includes(order.status) || order.closedAt) {
-        businessError(`${order.code} đang ở trạng thái ${order.status} — chỉ tích hàng đã về cho PO đã duyệt, chưa nhận xong.`);
+      // Khách 09/12/2026: PO mới lên (chưa duyệt) hàng cũng có thể về trước — tích được mọi PO còn hiệu lực, chưa nhận xong.
+      if (["CANCELLED", "RECEIVED", "REJECTED", "COMPLETED"].includes(order.status) || order.closedAt) {
+        businessError(`${order.code} đang ở trạng thái ${order.status} — chỉ tích hàng đã về cho PO còn hiệu lực, chưa nhận xong.`);
       }
       const targets = order.lines.filter((line) => (lineIds.length === 0 || lineIds.includes(line.id)) && line.receivedQuantity < line.orderedQuantity - 1e-6);
       if (targets.length === 0) businessError("Không có mặt hàng nào cần tích (đã nhập đủ kho hoặc không thuộc PO này).");

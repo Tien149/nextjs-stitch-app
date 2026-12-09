@@ -740,7 +740,7 @@ export default function ProcurementPage() {
     await send("PATCH", { action: "CLOSE_ORDER", orderId: order.id, reason }, `Đã hoàn tất ${order.code}.`);
   };
   /** Tích / bỏ tích hàng đã về (khách 09/12/2026) — phiếu nhập kho lập sau vẫn tự thành "đã nhập kho". */
-  const orderTickable = (order: PurchaseOrder) => canCreate && !!order.approvedAt && ["APPROVED", "PARTIALLY_RECEIVED"].includes(order.status) && !order.closedAt;
+  const orderTickable = (order: PurchaseOrder) => canCreate && !["CANCELLED", "RECEIVED", "REJECTED", "COMPLETED"].includes(order.status) && !order.closedAt;
   const markArrived = async (order: PurchaseOrder, lines: OrderLine[], arrived: boolean) => {
     if (!arrived && !window.confirm(`Bỏ tích "đã về" cho ${lines.map((line) => line.item.name).join(", ")}?`)) return;
     await send("PATCH", { action: "MARK_ARRIVED", orderId: order.id, lineIds: lines.map((line) => line.id), arrived },
@@ -755,6 +755,34 @@ export default function ProcurementPage() {
       marks, notes,
       onToggle: (i: number) => void markArrived(order, [order.lines[i]], marks[i] !== "arrived"),
       onAllArrived: () => void markArrived(order, order.lines.filter((_, i) => marks[i] === "partial" || marks[i] === "none"), true),
+    };
+  };
+  /** Tab Yêu cầu mua (khách 09/12/2026: nhà hàng xem ở PR) — tích dòng PR = tích các dòng PO lập từ nó. */
+  const requestMarkProps = (request: PurchaseRequest) => {
+    const marks = requestArrivals(request);
+    if (!marks) return {};
+    const poLines = (requestLineId: string) => data.orders.filter((order) => orderTickable(order))
+      .flatMap((order) => order.lines.filter((line) => line.requestLineId === requestLineId).map((line) => ({ order, line })));
+    const notes = request.lines.map((rl) => {
+      const hit = data.orders.flatMap((order) => order.lines).find((line) => line.requestLineId === rl.id && line.arrivedAt);
+      return hit?.arrivedAt ? `${hit.arrivedBy || ""} ${new Date(hit.arrivedAt).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`.trim() : undefined;
+    });
+    const tick = async (requestLineIds: string[], arrived: boolean) => {
+      const pairs = requestLineIds.flatMap(poLines).filter(({ line }) => line.receivedQuantity < line.orderedQuantity - 1e-6);
+      if (pairs.length === 0) return;
+      if (!arrived && !window.confirm(`Bỏ tích "đã về" cho ${pairs.map(({ line }) => line.item.name).join(", ")}?`)) return;
+      const byOrder = new Map<string, { order: PurchaseOrder; lines: OrderLine[] }>();
+      for (const { order, line } of pairs) (byOrder.get(order.id) || byOrder.set(order.id, { order, lines: [] }).get(order.id)!).lines.push(line);
+      for (const { order, lines } of byOrder.values())
+        await send("PATCH", { action: "MARK_ARRIVED", orderId: order.id, lineIds: lines.map((line) => line.id), arrived },
+          arrived ? `Đã tích ${lines.length} mặt hàng đã về (${order.code}).` : `Đã bỏ tích (${order.code}).`);
+    };
+    const tickable = request.lines.map((rl) => poLines(rl.id).length > 0);
+    if (!tickable.some(Boolean)) return { marks, notes };
+    return {
+      marks, notes,
+      onToggle: (i: number) => { if (tickable[i]) void tick([request.lines[i].id], marks[i] !== "arrived"); },
+      onAllArrived: () => void tick(request.lines.filter((_, i) => marks[i] === "partial" || marks[i] === "none").map((rl) => rl.id), true),
     };
   };
   const reopenOrder = async (order: PurchaseOrder) => {
@@ -1746,7 +1774,7 @@ export default function ProcurementPage() {
                     <span className={`status ${requestStatusStyle(request.status)} shrink-0`}>{requestStatusText(request)}</span>
                   </div>
                   <p className="text-sm text-slate-700">{request.reason}{request.warehouseCode ? <span className="text-xs text-slate-500"> · Kho {request.warehouseCode}</span> : null}{request.supplierName ? <span className="text-xs text-slate-500"> · NCC {request.supplierName}</span> : null}</p>
-                  <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.note ? ` · ${line.note}` : ""}`)} marks={requestArrivals(request)} />
+                  <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.note ? ` · ${line.note}` : ""}`)} {...requestMarkProps(request)} />
                   {requestOrderLinks(request)}
                   {request.status === "REJECTED" && <p className="text-xs text-rose-700">Thu mua từ chối{request.rejectReason ? `: ${request.rejectReason}` : ""} — bấm Sửa để chỉnh và gửi lại, hoặc Huỷ phiếu.</p>}
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100">
@@ -1802,7 +1830,7 @@ export default function ProcurementPage() {
                   </td>
                   <td className="cell">
                     <b>{request.reason}</b>
-                    <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.imageUrl ? " · có hình" : ""}${line.note ? ` · ${line.note}` : ""}`)} marks={requestArrivals(request)} />
+                    <LinesPreview items={request.lines.map((line) => `${line.item.name}: ${qtyText(line.quantity, line)}${line.imageUrl ? " · có hình" : ""}${line.note ? ` · ${line.note}` : ""}`)} {...requestMarkProps(request)} />
                   </td>
                   <td className="cell text-right font-semibold">
                     {money(requestTotal(request))} đ
@@ -2020,7 +2048,7 @@ export default function ProcurementPage() {
                 <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
                   <div className="min-w-0">
                     <b><CopyableText value={request.code} /> — {request.reason}</b>
-                    <LinesPreview items={request.lines.map((line) => `${line.item.name} (${qtyText(line.quantity, line)})${line.note ? ` · ${line.note}` : ""}`)} marks={requestArrivals(request)} />
+                    <LinesPreview items={request.lines.map((line) => `${line.item.name} (${qtyText(line.quantity, line)})${line.note ? ` · ${line.note}` : ""}`)} {...requestMarkProps(request)} />
                   </div>
                   <span className={`status ${requestStatusStyle(request.status)} shrink-0`}>{requestStatusText(request)}</span>
                 </div>
