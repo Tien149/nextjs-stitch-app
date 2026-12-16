@@ -503,7 +503,9 @@ export async function ensureWalletFeePnlItems() {
   // thiếu danh mục thì các màn đọc theo khoản mục chỉ in được mã trơ "CHI_PHI_BAN_HANG_GRAB".
   for (const item of WALLET_FEE_PNL_ITEMS) {
     const existingCategory = await prisma.masterDataItem.findFirst({
-      where: { type: "REVENUE_EXPENSE_CATEGORY", code: item.categoryCode },
+      // deletedAt: undefined — mã đã xoá mềm vẫn giữ khoá unique (type, code): người dùng xoá thì
+      // tôn trọng, không tạo lại (tạo lại sẽ lỗi trùng mã và làm hỏng cả lượt Đồng bộ ghi sổ).
+      where: { type: "REVENUE_EXPENSE_CATEGORY", code: item.categoryCode, deletedAt: undefined },
       select: { id: true },
     });
     if (existingCategory) continue;
@@ -520,7 +522,7 @@ export async function ensureWalletFeePnlItems() {
   }
   const codes = WALLET_FEE_PNL_ITEMS.map((item) => item.code);
   const existing = await prisma.masterDataItem.findMany({
-    where: { type: "PNL_ITEM", code: { in: codes } },
+    where: { type: "PNL_ITEM", code: { in: codes }, deletedAt: undefined },
     select: { code: true },
   });
   const present = new Set(existing.map((item) => item.code.toUpperCase()));
@@ -556,8 +558,10 @@ export async function ensureWalletFeePnlItems() {
  */
 export async function ensureRevenueChannelPnlItems() {
   const codes = REVENUE_CHANNEL_PNL_ITEMS.map((item) => item.code);
+  // Tính cả mã đã xoá mềm (khách xoá PNL_DT_MANGVE 23/11/2026 → mọi lượt ghi sổ có doanh thu
+  // lỗi P2002 "Internal Server Error", 16/12/2026).
   const existing = await prisma.masterDataItem.findMany({
-    where: { type: "PNL_ITEM", code: { in: codes } },
+    where: { type: "PNL_ITEM", code: { in: codes }, deletedAt: undefined },
     select: { code: true },
   });
   const present = new Set(existing.map((item) => item.code.toUpperCase()));
@@ -1248,7 +1252,12 @@ export async function ensureInventoryCogsPnlItems() {
     await prisma.masterDataItem.update({ where: { id: item.id }, data: { subGroup: target } });
     moved.push({ code: item.code, from: item.subGroup, to: target });
   }
-  const present = new Set(existing.map((item) => item.code.toUpperCase()));
+  // Mã đã xoá mềm vẫn chiếm khoá unique: coi là "đã có" để không tạo lại (lỗi trùng mã).
+  const deletedCodes = await prisma.masterDataItem.findMany({
+    where: { type: "PNL_ITEM", code: { in: wanted.map((item) => item.code) }, deletedAt: { not: null } },
+    select: { code: true },
+  });
+  const present = new Set([...existing, ...deletedCodes].map((item) => item.code.toUpperCase()));
   const missing = wanted.filter((item) => !present.has(item.code));
   for (const item of missing) {
     await prisma.masterDataItem.create({

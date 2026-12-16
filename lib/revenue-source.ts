@@ -360,7 +360,8 @@ export const REVENUE_SERVICE_CATEGORY = {
  */
 export async function ensureRevenueCategories(client: CategoryLookupClient) {
   const codes = [...REVENUE_COMPONENT_CATEGORIES.map((category) => category.code), REVENUE_SERVICE_CATEGORY.code];
-  const existing = await client.masterDataItem.findMany({ where: { type: "REVENUE_EXPENSE_CATEGORY", code: { in: codes } }, select: { code: true } });
+  // deletedAt: undefined: mã đã xoá mềm vẫn giữ khoá unique — không tạo lại kẻo lỗi trùng mã.
+  const existing = await client.masterDataItem.findMany({ where: { type: "REVENUE_EXPENSE_CATEGORY", code: { in: codes }, deletedAt: undefined }, select: { code: true } });
   const present = new Set(existing.map((item) => item.code.toUpperCase()));
   for (const category of REVENUE_COMPONENT_CATEGORIES) {
     if (present.has(category.code)) continue;
