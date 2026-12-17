@@ -344,21 +344,33 @@ export async function postJournalEntry(input: EntryInput) {
   // chuỗi "JE-": mã đã xoá để lại lỗ trống, nhưng không bao giờ đâm trúng mã đang tồn tại.
   // `deletedAt: undefined` để client không tự lọc mất bút toán đã xoá mềm: mã của chúng vẫn
   // nằm trong bảng và vẫn dính ràng buộc unique, bỏ qua là cấp lại đúng mã đó rồi vỡ ghi sổ.
-  await prisma.journalEntry.create({
-    data: {
-      code: await nextJournalEntryCode(),
-      entryDate: input.entryDate,
-      period,
-      branchCode: input.branchCode,
-      sourceType: input.sourceType,
-      sourceId: input.sourceId,
-      sourceCode: input.sourceCode,
-      description: input.description,
-      createdBy: input.createdBy,
-      lines: { create: lineData },
-    },
-  });
-  return "CREATED";
+  // MAX + 1 không giữ chỗ: hai luồng ghi cùng lúc (hai lượt đồng bộ, hoặc đồng bộ + người khác
+  // lưu phiếu) lấy trùng một mã → P2002 trên `code`. Lấy lại mã mới và thử lại thay vì làm hỏng
+  // cả lượt đồng bộ (khách 17/12/2026: kỳ 11 báo lỗi mỗi lần bấm lại).
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await prisma.journalEntry.create({
+        data: {
+          code: await nextJournalEntryCode(),
+          entryDate: input.entryDate,
+          period,
+          branchCode: input.branchCode,
+          sourceType: input.sourceType,
+          sourceId: input.sourceId,
+          sourceCode: input.sourceCode,
+          description: input.description,
+          createdBy: input.createdBy,
+          lines: { create: lineData },
+        },
+      });
+      return "CREATED";
+    } catch (error) {
+      const err = error as { code?: string; meta?: { target?: unknown } };
+      const target = Array.isArray(err.meta?.target) ? err.meta.target : [err.meta?.target];
+      if (err.code !== "P2002" || !target.includes("code") || attempt >= 8) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 20 + Math.random() * 80));
+    }
+  }
 }
 
 /**
@@ -587,7 +599,42 @@ export async function ensureRevenueChannelPnlItems() {
   }
 }
 
+/**
+ * Lượt Đồng bộ ghi sổ đang chạy trong tiến trình này. Một kỳ ~28 nghìn dòng doanh thu chạy
+ * 40–45 phút: điện thoại ngắt kết nối giữa chừng nhưng máy chủ vẫn chạy tiếp, người dùng bấm lại
+ * là hai lượt chồng nhau (khách 17/12/2026). Chặn lượt thứ hai cùng kỳ, báo lượt cũ vẫn đang chạy.
+ */
+const runningSyncs = new Map<string, { period: string; branchCode: string; actor: string; startedAt: Date }>();
+
+function overlappingSync(period: string, branchCode: string) {
+  for (const run of runningSyncs.values()) {
+    if (run.period !== period) continue;
+    if (run.branchCode === "ALL" || branchCode === "ALL" || run.branchCode === branchCode) return run;
+  }
+  return null;
+}
+
 export async function syncAccountingPeriod(period: string, branchCode: string, actor: string) {
+  const running = overlappingSync(period, branchCode);
+  if (running) {
+    const [year, month] = period.split("-");
+    const startedAt = running.startedAt.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" });
+    const minutes = Math.max(1, Math.round((Date.now() - running.startedAt.getTime()) / 60000));
+    businessError(
+      `Kỳ ${month}/${year} đang được đồng bộ ghi sổ (${running.actor} bấm lúc ${startedAt}, đã chạy ${minutes} phút). ` +
+      "Lượt đó vẫn chạy tiếp trên máy chủ kể cả khi đã đóng trang — vui lòng chờ xong (kỳ nhiều doanh thu có thể mất 30–45 phút) rồi tải lại trang, không cần bấm lại.",
+    );
+  }
+  const key = `${period}:${branchCode}:${Date.now()}:${Math.random()}`;
+  runningSyncs.set(key, { period, branchCode, actor, startedAt: new Date() });
+  try {
+    return await runSyncAccountingPeriodLocked(period, branchCode, actor);
+  } finally {
+    runningSyncs.delete(key);
+  }
+}
+
+async function runSyncAccountingPeriodLocked(period: string, branchCode: string, actor: string) {
   // Phí ví tính lại theo một công thức (doanh thu − tiền về từng ngày × ví) TRƯỚC khi ghi sổ, để
   // không ai phải bấm "Chạy lại" từng phiếu QTVI nữa (lib/wallet-fee-recalc.ts, khách 15/11/2026).
   // Nạp động: lib/wallet-fee-recalc → lib/reports → lib/accounting là vòng import.
