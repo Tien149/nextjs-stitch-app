@@ -272,8 +272,16 @@ export async function loadDebtOverview({ branchCode, range, partnerCode }: { bra
    * kỳ, phiếu gạch nợ — vẫn tính đủ, để cờ này không bao giờ trở thành cái công tắc giấu nợ.
    */
   const untrackedDebtPartners = new Set(partners.filter(skipsDebtTracking).map((item) => item.code));
-  /** Dòng sao kê gợi ý đúng đối tác không theo dõi công nợ cũng là số ảo như trên. */
-  const debtBankRows = bankRows.filter((row) => !row.partnerHint || !untrackedDebtPartners.has(row.partnerHint));
+  /**
+   * Dòng sao kê gợi ý đúng đối tác không theo dõi công nợ cũng là số ảo như trên.
+   *
+   * Dòng sao kê chỉ đứng trên sổ công nợ khi CHƯA có chứng từ: dòng đã đối soát (MATCHED —
+   * import tự lập phiếu UNC/UNT, hoặc nối tay với phiếu/tiền cọc/doanh thu) thì chứng từ đó đã
+   * là một dòng phát sinh rồi, cộng thêm dòng sao kê là trừ nợ hai lần. Lộ ra khi file sao kê
+   * 17/12/2026 điền cả cột "Gợi ý đối tác" (29 dòng, 364,7 triệu) — khách báo 18/12.
+   */
+  const debtBankRows = bankRows.filter((row) => row.reconcileStatus !== "MATCHED"
+    && (!row.partnerHint || !untrackedDebtPartners.has(row.partnerHint)));
   const vouchers = [
     ...ownVouchers.filter((row) => !row.partnerCode || !untrackedDebtPartners.has(row.partnerCode)),
     ...advanceVouchers.filter((row) => advanceReceivableBeneficiaryBranch(row, knownBranchCodes) !== null),
