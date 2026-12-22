@@ -13,6 +13,7 @@ import { STOCKTAKE_APPROVED, STOCKTAKE_PENDING, STOCKTAKE_RETURNED, isStocktakeE
 
 import { ActionIcon } from "@/components/ActionIcon";
 import StocktakeCountDetail from "@/components/inventory/StocktakeCountDetail";
+import PendingCountEditor, { type PendingSheetCount } from "@/components/inventory/PendingCountEditor";
 /**
  * Kiểm kê THEO VỊ TRÍ + duyệt GỘP (khách chốt 28/09/2026) — nguyên liệu & bao bì.
  *
@@ -307,6 +308,73 @@ export default function StocktakeByLocation(props: {
     }
     const payload = await post({ action: "PREVIEW_BATCH", stocktakeIds: selected, cutoffAt: cutoffIso(), unitCosts: costPayload() }, "");
     if (payload) setPreview(payload);
+  };
+
+  /** Ô số trên bảng xem trước → khung sửa số đếm tại chỗ (khách 22/12/2026), không rời bảng. */
+  const [pendingEdit, setPendingEdit] = useState<{ itemId: string; focusSheetId: string | null } | null>(null);
+  const pendingSheetCounts = (itemId: string): PendingSheetCount[] => (preview?.sheets || []).map((target) => {
+    const sheet = data.sheets.find((candidate) => candidate.id === target.id);
+    const line = sheet?.lines.find((candidate) => candidate.itemId === itemId);
+    let unitText = "";
+    try {
+      const parts = JSON.parse(line?.unitInputs || "[]") as Array<{ unitCode?: string; quantity?: number }>;
+      const counted = parts.filter((part) => Number(part.quantity) > 0);
+      if (counted.length > 1 || (counted.length === 1 && String(counted[0].unitCode || "").toUpperCase() !== String(line?.item.unit || "").toUpperCase())) {
+        unitText = counted.map((part) => `${qty(Number(part.quantity))} ${part.unitCode || ""}`).join(" + ");
+      }
+    } catch { /* dòng cũ không có số theo ĐVT */ }
+    return {
+      id: target.id,
+      code: target.code,
+      locationName: locationsOf(sheet?.warehouseCode || preview?.warehouseCode || "").find((location) => location.code === target.locationCode)?.name || target.locationCode,
+      createdBy: target.createdBy,
+      stocktakeDate: sheet?.stocktakeDate || "",
+      quantity: line ? line.actualQuantity : null,
+      unitText,
+    };
+  });
+  /**
+   * Ghi lại cả phiếu bằng SAVE_SHEET (phiếu chờ duyệt không có đường sửa một dòng), giữ nguyên các
+   * dòng khác đúng số theo ĐVT đã nhập; rồi tính lại bảng tổng hợp với đúng các phiếu đang tick.
+   */
+  const savePendingCount = async (sheetId: string, itemId: string, quantity: number | null): Promise<string | null> => {
+    const sheet = data.sheets.find((candidate) => candidate.id === sheetId);
+    const item = itemById.get(itemId) || sheet?.lines.find((line) => line.itemId === itemId)?.item;
+    if (!sheet || !item) return "Không tìm thấy phiếu đếm hoặc mặt hàng — bấm Tải lại rồi thử lại.";
+    const toInputs = (line: SheetLine) => {
+      try {
+        const parsed = (JSON.parse(line.unitInputs || "[]") as Array<{ unitCode: string; quantity: number }>).filter((input) => Number(input.quantity) > 0);
+        if (parsed.length > 0) return parsed.map((input) => ({ unitCode: input.unitCode, quantity: input.quantity }));
+      } catch { /* dòng cũ */ }
+      return [{ unitCode: line.item.unit, quantity: line.actualQuantity }];
+    };
+    // Giữ thứ tự dòng của phiếu: thay đúng dòng của mã, chưa có thì thêm cuối, xoá số thì bỏ dòng.
+    const lines = sheet.lines
+      .filter((line) => line.itemId !== itemId || quantity !== null)
+      .map((line) => line.itemId === itemId
+        ? { itemId, inputs: [{ unitCode: item.unit, quantity: quantity as number }], unitCost: line.unitCost ?? "", reason: line.reason || "" }
+        : { itemId: line.itemId, inputs: toInputs(line), unitCost: line.unitCost ?? "", reason: line.reason || "" });
+    if (quantity !== null && !sheet.lines.some((line) => line.itemId === itemId)) lines.push({ itemId, inputs: [{ unitCode: item.unit, quantity }], unitCost: "", reason: "" });
+    if (lines.length === 0) return `Phiếu ${sheet.code} chỉ còn mã này — không bỏ hết được, xoá phiếu ở danh sách phiếu nếu muốn.`;
+    const ids = preview?.sheets.map((row) => row.id) || selected;
+    try {
+      const response = await fetch(api, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...sessionHeaders(sessionKey) },
+        body: JSON.stringify({
+          action: "SAVE_SHEET", stocktakeId: sheet.id, branchCode: sheet.branchCode, warehouseCode: sheet.warehouseCode,
+          locationCode: sheet.locationCode, stocktakeDate: sheet.stocktakeDate.slice(0, 10), note: sheet.note || "", lines,
+        }),
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) return payload.error || "Không lưu được phiếu đếm";
+    } catch {
+      return "Mất kết nối tới máy chủ. Vui lòng thử lại.";
+    }
+    await load();
+    const refreshed = await post({ action: "PREVIEW_BATCH", stocktakeIds: ids, cutoffAt: cutoffIso(), unitCosts: costPayload() }, "");
+    if (refreshed) setPreview(refreshed);
+    return null;
   };
   const approve = async () => {
     if (!preview) return;
@@ -686,16 +754,11 @@ export default function StocktakeByLocation(props: {
                 goodsGroupOf={(itemId) => normalizeGoodsGroup(itemById.get(itemId)?.goodsGroup)}
                 locations={preview.locations}
                 sheetCodesOf={(locationCode) => preview.sheets.filter((sheet) => sheet.locationCode === locationCode).map((sheet) => sheet.code)}
-                cellHint={canCreate ? "Bấm để mở phiếu đếm của vị trí này và sửa" : undefined}
-                onCellClick={canCreate ? (row, locationCode) => {
-                  // Ô Tổng kiểm kê: mở phiếu đầu tiên có đếm mã này.
-                  const code = locationCode ?? Object.keys(row.breakdown)[0];
-                  const target = preview.sheets.find((sheet) => sheet.locationCode === code);
-                  const sheet = target && data.sheets.find((candidate) => candidate.id === target.id);
-                  if (!sheet) return setMessage("Không tìm thấy phiếu đếm của vị trí này.");
-                  if (!isStocktakeEditable(sheet.status)) return setMessage(`Phiếu ${sheet.code} không còn sửa được.`);
-                  editSheet(sheet);
-                } : undefined}
+                cellHint={canCreate ? "Bấm ô số để xem / sửa số đếm của mã đó trên từng phiếu ngay tại đây" : "Bấm ô số để xem số đếm trên từng phiếu"}
+                onCellClick={(row, locationCode) => setPendingEdit({
+                  itemId: row.itemId,
+                  focusSheetId: preview.sheets.find((sheet) => sheet.locationCode === (locationCode ?? Object.keys(row.breakdown)[0]))?.id || null,
+                })}
                 rows={preview.rows.filter((row) => !onlyVariance || Math.abs(row.varianceQuantity) > EPSILON)}
                 unitCostCell={(row) => row.deferToExplosion ? (
                   <span className="text-amber-700 text-xs font-semibold" title="Bán thành phẩm có định lượng: phần dư không nhập kiểm kê, bấm Rã ở tab Chế biến để trừ nguyên liệu và nhập BTP theo giá vốn">Chờ rã BOM</span>
@@ -773,6 +836,21 @@ export default function StocktakeByLocation(props: {
           </div>
         </section>
       )}
+
+      {pendingEdit && preview && (() => {
+        const row = preview.rows.find((candidate) => candidate.itemId === pendingEdit.itemId);
+        const item = itemById.get(pendingEdit.itemId);
+        return (
+          <PendingCountEditor
+            item={{ id: pendingEdit.itemId, code: row?.itemCode || item?.code || "", name: row?.itemName || item?.name || "", unit: row?.unit || item?.unit || "" }}
+            sheets={pendingSheetCounts(pendingEdit.itemId)}
+            focusSheetId={pendingEdit.focusSheetId}
+            canEdit={canCreate}
+            onSave={(sheetId, quantity) => savePendingCount(sheetId, pendingEdit.itemId, quantity)}
+            onClose={() => setPendingEdit(null)}
+          />
+        );
+      })()}
 
       {countDetail && (
         <StocktakeCountDetail
