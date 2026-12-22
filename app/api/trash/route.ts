@@ -88,6 +88,12 @@ export async function POST(request: Request) {
       );
     }
 
+    // Thùng rác chỉ bỏ/đặt cờ xoá. Loại có việc kèm theo lúc xoá (phiếu kho: hoàn tồn, công nợ
+    // nội bộ) phải xoá ở màn nghiệp vụ, và không khôi phục ở đây được (restoreRecord chặn).
+    if (action !== "RESTORE" && entity.restoreBlocked) {
+      return NextResponse.json({ error: `Xoá ${entity.label.toLowerCase()} ở màn nghiệp vụ, không xoá từ Thùng rác.` }, { status: 400 });
+    }
+
     const result =
       action === "RESTORE"
         ? await restoreRecord({ model, id, session: auth.session })

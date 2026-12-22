@@ -26,6 +26,12 @@ export type TrashEntity = {
   periodField?: string;
   /** `where` lọc thêm khi khoá ngoại dùng chung nhiều nguồn (sourceId + sourceType). */
   cascade?: { model: string; foreignKey: string; where?: Record<string, unknown> }[];
+  /**
+   * Có thì Thùng rác KHÔNG khôi phục (và không xoá thẳng) loại này — lý do hiện cho người dùng.
+   * Dành cho bản ghi mà lúc xoá màn nghiệp vụ đã làm thêm việc (hoàn kho, gỡ công nợ...) nên chỉ
+   * bỏ cờ deletedAt thì sổ lệch.
+   */
+  restoreBlocked?: string;
 };
 
 export const TRASH_ENTITIES: TrashEntity[] = [
@@ -44,7 +50,15 @@ export const TRASH_ENTITIES: TrashEntity[] = [
     cascade: [{ model: "ItemUnitConversion", foreignKey: "itemId" }],
   },
   // Lịch phân bổ đồng phục PB-<mã phiếu> (Accrual.sourceId = id phiếu) đi theo phiếu xuất.
-  { model: "InventoryTransaction", label: "Phiếu nhập/xuất kho", module: "/inventory", codeField: "code", titleField: "note", branchField: "branchCode", dateField: "transactionDate", cascade: [{ model: "Accrual", foreignKey: "sourceId", where: { sourceType: "INVENTORY_ISSUE" } }] },
+  //
+  // Không khôi phục được: xoá ở màn Kho đã hoàn tồn kho, gỡ công nợ nội bộ, đảo phiếu chuyển đi và
+  // xoá phiếu chờ duyệt — khôi phục chỉ bỏ cờ xoá nên phiếu "sống" lại mà tồn kho không có.
+  // Khách khôi phục DCK-2026-0234 + -DI ngày 22/12/2026, phải xoá lại bằng tay.
+  {
+    model: "InventoryTransaction", label: "Phiếu nhập/xuất kho", module: "/inventory", codeField: "code", titleField: "note", branchField: "branchCode", dateField: "transactionDate",
+    cascade: [{ model: "Accrual", foreignKey: "sourceId", where: { sourceType: "INVENTORY_ISSUE" } }],
+    restoreBlocked: "Phiếu kho đã xoá không khôi phục được: lúc xoá hệ thống đã hoàn lại tồn kho (phiếu điều chuyển còn gỡ công nợ nội bộ và phiếu chuyển đi), khôi phục ở đây chỉ hiện lại phiếu mà tồn kho không ghi lại nên sẽ lệch. Cần thì lập phiếu mới theo nội dung cũ.",
+  },
   { model: "StocktakeSession", label: "Phiếu kiểm kê", module: "/inventory", codeField: "code", titleField: "note", branchField: "branchCode", dateField: "stocktakeDate" },
   { model: "AssetCatalogItem", label: "Danh mục mã tài sản / CCDC", module: "/assets", codeField: "code", titleField: "name" },
   { model: "AssetStocktakeSession", label: "Phiên kiểm kê tài sản", module: "/assets", codeField: "code", titleField: "note", branchField: "branchCode", dateField: "stocktakeDate" },
@@ -242,6 +256,7 @@ export async function restoreRecord({ model, id, session }: ActionInput) {
   const current = await delegate.findUnique({ where: { id } });
   if (!current) throw new SoftDeleteError("Không tìm thấy bản ghi cần khôi phục", 404);
   if (!current.deletedAt) throw new SoftDeleteError("Bản ghi này đang hoạt động, không cần khôi phục", 400);
+  if (entity?.restoreBlocked) throw new SoftDeleteError(entity.restoreBlocked, 400);
   await assertTrashPeriodOpen(entity, current, "khôi phục");
 
   await prismaRaw.$transaction(async (tx) => {
@@ -283,6 +298,8 @@ export type TrashRow = {
   branchCode: string | null;
   deletedAt: Date;
   deletedBy: string | null;
+  /** Lý do không khôi phục được (TrashEntity.restoreBlocked) — UI thay nút bằng ghi chú. */
+  restoreBlocked: string | null;
 };
 
 /**
@@ -323,6 +340,7 @@ export async function listTrash(options: {
           branchCode: fieldText(row, entity.branchField),
           deletedAt: row.deletedAt as Date,
           deletedBy: fieldText(row, "deletedBy"),
+          restoreBlocked: entity.restoreBlocked || null,
         }),
       );
     }),

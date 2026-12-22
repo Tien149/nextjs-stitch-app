@@ -18,6 +18,7 @@ type TrashRow = {
   branchCode: string | null;
   deletedAt: string;
   deletedBy: string | null;
+  restoreBlocked?: string | null;
 };
 
 type TrashSummary = { model: string; label: string; module: string; count: number };
@@ -255,7 +256,11 @@ export function TrashPanel({
                     <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{formatDateTime(row.deletedAt)}</td>
                     <td className="px-4 py-3 text-slate-500">{row.deletedBy || "—"}</td>
                     <td className="px-4 py-3 text-right">
-                      {!canRestore(row) ? (
+                      {row.restoreBlocked ? (
+                        <span className="text-xs text-amber-700 cursor-help" title={row.restoreBlocked}>
+                          Không khôi phục được
+                        </span>
+                      ) : !canRestore(row) ? (
                         <span className="text-xs text-slate-400" title="Vai trò của bạn không được khôi phục loại dữ liệu này">
                           Chỉ xem
                         </span>
