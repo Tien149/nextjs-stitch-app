@@ -12,6 +12,7 @@ import { inStocktakeRange, type StocktakeFilter } from "@/components/inventory/s
 import { STOCKTAKE_APPROVED, STOCKTAKE_PENDING, STOCKTAKE_RETURNED, isStocktakeEditable, stocktakeStatusLabel, stocktakeStatusTone } from "@/lib/stocktake-status";
 
 import { ActionIcon } from "@/components/ActionIcon";
+import StocktakeCountDetail from "@/components/inventory/StocktakeCountDetail";
 /**
  * Kiểm kê THEO VỊ TRÍ + duyệt GỘP (khách chốt 28/09/2026) — nguyên liệu & bao bì.
  *
@@ -324,6 +325,9 @@ export default function StocktakeByLocation(props: {
 
   // ───────────────────────── Đợt đã chốt ─────────────────────────
   const [openBatchId, setOpenBatchId] = useState("");
+  /** Bấm ô số trên bảng kết quả đợt đã duyệt → số đếm theo từng phiếu, sửa thẳng (khách 22/12/2026). */
+  const [countDetail, setCountDetail] = useState<{ batchId: string; itemId: string; canEdit: boolean } | null>(null);
+  const detailHeaders = useCallback(() => sessionHeaders(sessionKey), [sessionKey]);
   const reopen = async (batch: Batch) => {
     if (!window.confirm(`Mở lại đợt ${batch.code} (chốt ${dateTimeText(batch.cutoffAt)})?\nPhiếu điều chỉnh của đợt bị đảo, tồn kho trả về như trước khi duyệt, các phiếu đếm về Chờ duyệt để duyệt lại (chọn được giờ chốt khác).`)) return;
     const payload = await post({ action: "REOPEN_BATCH", batchId: batch.id }, `Đã mở lại đợt ${batch.code}. Chọn giờ chốt rồi duyệt lại.`);
@@ -681,6 +685,17 @@ export default function StocktakeByLocation(props: {
               <ConsolidatedTable
                 goodsGroupOf={(itemId) => normalizeGoodsGroup(itemById.get(itemId)?.goodsGroup)}
                 locations={preview.locations}
+                sheetCodesOf={(locationCode) => preview.sheets.filter((sheet) => sheet.locationCode === locationCode).map((sheet) => sheet.code)}
+                cellHint={canCreate ? "Bấm để mở phiếu đếm của vị trí này và sửa" : undefined}
+                onCellClick={canCreate ? (row, locationCode) => {
+                  // Ô Tổng kiểm kê: mở phiếu đầu tiên có đếm mã này.
+                  const code = locationCode ?? Object.keys(row.breakdown)[0];
+                  const target = preview.sheets.find((sheet) => sheet.locationCode === code);
+                  const sheet = target && data.sheets.find((candidate) => candidate.id === target.id);
+                  if (!sheet) return setMessage("Không tìm thấy phiếu đếm của vị trí này.");
+                  if (!isStocktakeEditable(sheet.status)) return setMessage(`Phiếu ${sheet.code} không còn sửa được.`);
+                  editSheet(sheet);
+                } : undefined}
                 rows={preview.rows.filter((row) => !onlyVariance || Math.abs(row.varianceQuantity) > EPSILON)}
                 unitCostCell={(row) => row.deferToExplosion ? (
                   <span className="text-amber-700 text-xs font-semibold" title="Bán thành phẩm có định lượng: phần dư không nhập kiểm kê, bấm Rã ở tab Chế biến để trừ nguyên liệu và nhập BTP theo giá vốn">Chờ rã BOM</span>
@@ -740,6 +755,9 @@ export default function StocktakeByLocation(props: {
                       <ConsolidatedTable
                         goodsGroupOf={(itemId) => normalizeGoodsGroup(itemById.get(itemId)?.goodsGroup)}
                         locations={locationsInBatch.map((code) => ({ code, name: locationsOf(batch.warehouseCode).find((location) => location.code === code)?.name || code }))}
+                        sheetCodesOf={(locationCode) => batch.sessions.filter((sheet) => sheet.locationCode === locationCode).map((sheet) => sheet.code)}
+                        cellHint={canApprove && batch.status === "APPROVED" ? "Bấm để xem số đếm theo từng phiếu và sửa" : "Bấm để xem số đếm theo từng phiếu"}
+                        onCellClick={(row) => setCountDetail({ batchId: batch.id, itemId: row.itemId, canEdit: canApprove && batch.status === "APPROVED" })}
                         rows={batch.lines.map((line) => ({
                           itemId: line.itemId, itemCode: line.item.code, itemName: line.item.name, unit: line.item.unit,
                           breakdown: JSON.parse(line.breakdownJson || "{}"), countedQuantity: line.countedQuantity, bookQuantity: line.bookQuantity,
@@ -754,6 +772,21 @@ export default function StocktakeByLocation(props: {
             })}
           </div>
         </section>
+      )}
+
+      {countDetail && (
+        <StocktakeCountDetail
+          sourceType="BATCH"
+          sourceId={countDetail.batchId}
+          itemId={countDetail.itemId}
+          headers={detailHeaders}
+          canEdit={countDetail.canEdit}
+          onClose={() => setCountDetail(null)}
+          onSaved={async (text) => {
+            await load();
+            setMessage(text);
+          }}
+        />
       )}
 
       {section === "locations" && canEdit && (
@@ -889,36 +922,51 @@ export default function StocktakeByLocation(props: {
  * Bảng tổng hợp: mỗi mã một dòng, cột số đếm từng vị trí, tổng đếm, sổ sách, chênh lệch. Có cột +
  * ô lọc Nhóm hàng hóa — khách giải trình kiểm kê theo nhóm (03/10/2026); dòng Cộng tính theo lọc.
  */
-function ConsolidatedTable({ locations, rows: allRows, unitCostCell, goodsGroupOf }: {
+function ConsolidatedTable({ locations, rows: allRows, unitCostCell, goodsGroupOf, sheetCodesOf, onCellClick, cellHint }: {
   locations: Array<{ code: string; name: string }>;
   rows: PreviewRow[];
   unitCostCell: (row: PreviewRow) => React.ReactNode;
   goodsGroupOf: (itemId: string) => string | null;
+  /** Mã phiếu đếm của từng vị trí — hiện dưới tên cột để biết số nằm ở phiếu nào. */
+  sheetCodesOf?: (locationCode: string) => string[];
+  /** Bấm ô số theo vị trí (locationCode) hoặc ô Tổng kiểm kê (null) — mở phiếu / khung sửa số đếm. */
+  onCellClick?: (row: PreviewRow, locationCode: string | null) => void;
+  cellHint?: string;
 }) {
   const [groupFilter, setGroupFilter] = useState("ALL");
+  const [keyword, setKeyword] = useState("");
   const groupOptions = [...new Map(allRows
     .map((row) => goodsGroupOf(row.itemId))
     .filter((name): name is string => Boolean(name))
     .map((name) => [goodsGroupKey(name), name] as const)).entries()]
     .sort((a, b) => a[1].localeCompare(b[1], "vi"));
-  const rows = groupFilter === "ALL" ? allRows
+  const rows = (groupFilter === "ALL" ? allRows
     : groupFilter === "MISSING" ? allRows.filter((row) => !goodsGroupOf(row.itemId))
-    : allRows.filter((row) => goodsGroupKey(goodsGroupOf(row.itemId)) === groupFilter);
+    : allRows.filter((row) => goodsGroupKey(goodsGroupOf(row.itemId)) === groupFilter))
+    .filter((row) => matchesSearch(keyword, [row.itemCode, row.itemName]));
+  const clickable = "cursor-pointer hover:bg-blue-50 hover:text-blue-700 hover:underline";
   const head = "px-3 py-2 font-bold whitespace-nowrap";
   const shortage = rows.filter((row) => row.varianceQuantity < 0).reduce((sum, row) => sum + row.varianceValue, 0);
   const surplus = rows.filter((row) => row.varianceQuantity > 0).reduce((sum, row) => sum + row.varianceValue, 0);
   return (
     <div className="space-y-2">
-    {groupOptions.length > 0 && (
+    <div className="flex flex-wrap items-center gap-4">
       <label className="flex items-center gap-2 text-xs font-bold text-slate-500">
-        Nhóm hàng hóa
-        <select className="control !mt-0 !w-auto" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
-          <option value="ALL">Tất cả nhóm</option>
-          <option value="MISSING">Chưa có nhóm</option>
-          {groupOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-        </select>
+        Tìm mã / tên hàng
+        <input className="control !mt-0 !w-64" value={keyword} placeholder="Gõ mã hoặc tên hàng..." onChange={(e) => setKeyword(e.target.value)} />
       </label>
-    )}
+      {groupOptions.length > 0 && (
+        <label className="flex items-center gap-2 text-xs font-bold text-slate-500">
+          Nhóm hàng hóa
+          <select className="control !mt-0 !w-auto" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
+            <option value="ALL">Tất cả nhóm</option>
+            <option value="MISSING">Chưa có nhóm</option>
+            {groupOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select>
+        </label>
+      )}
+      {onCellClick && cellHint && <span className="text-xs text-slate-500">{cellHint}.</span>}
+    </div>
     <div className="overflow-x-auto max-h-[620px] overflow-y-auto custom-scrollbar border border-slate-200 rounded-lg">
       <table className="w-full text-sm">
         <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200 sticky top-0 z-10">
@@ -927,7 +975,15 @@ function ConsolidatedTable({ locations, rows: allRows, unitCostCell, goodsGroupO
             <th className={`${head} text-left`}>Tên hàng</th>
             <th className={`${head} text-left`}>Nhóm hàng hóa</th>
             <th className={`${head} text-left`}>ĐVT</th>
-            {locations.map((location) => <th key={location.code} className={`${head} text-right`}>{location.name}</th>)}
+            {locations.map((location) => {
+              const codes = sheetCodesOf?.(location.code) || [];
+              return (
+                <th key={location.code} className={`${head} text-right`}>
+                  {location.name}
+                  {codes.length > 0 && <span className="block font-semibold normal-case text-[11px] text-blue-700">{codes.join(", ")}</span>}
+                </th>
+              );
+            })}
             <th className={`${head} text-right`}>Tổng kiểm kê</th>
             <th className={`${head} text-right`}>Sổ sách</th>
             <th className={`${head} text-right`}>Chênh lệch</th>
@@ -944,8 +1000,16 @@ function ConsolidatedTable({ locations, rows: allRows, unitCostCell, goodsGroupO
                 <td className="cell">{row.itemName}{row.notCounted && <small className="block text-rose-700">Không vị trí nào đếm — tính 0</small>}{row.deferToExplosion && <small className="block text-amber-700">BTP thừa — chờ rã BOM ở tab Chế biến</small>}</td>
                 <td className="cell">{goodsGroupOf(row.itemId) || ""}</td>
                 <td className="cell">{row.unit}</td>
-                {locations.map((location) => <td key={location.code} className="cell text-right tabular-nums">{row.breakdown[location.code] !== undefined ? qty(row.breakdown[location.code]) : ""}</td>)}
-                <td className="cell text-right tabular-nums font-bold">{qty(row.countedQuantity)}</td>
+                {locations.map((location) => (
+                  <td key={location.code} className={`cell text-right tabular-nums ${onCellClick ? clickable : ""}`}
+                    title={onCellClick ? `${cellHint || ""} — ${row.itemCode} tại ${location.name}` : undefined}
+                    onClick={onCellClick ? () => onCellClick(row, location.code) : undefined}>
+                    {row.breakdown[location.code] !== undefined ? qty(row.breakdown[location.code]) : ""}
+                  </td>
+                ))}
+                <td className={`cell text-right tabular-nums font-bold ${onCellClick ? clickable : ""}`}
+                  title={onCellClick ? cellHint : undefined}
+                  onClick={onCellClick ? () => onCellClick(row, null) : undefined}>{qty(row.countedQuantity)}</td>
                 <td className="cell text-right tabular-nums">{qty(row.bookQuantity)}</td>
                 <td className={`cell text-right tabular-nums ${tone}`}>{qty(row.varianceQuantity)}</td>
                 <td className="cell text-right tabular-nums">{unitCostCell(row)}</td>
