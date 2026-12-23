@@ -9,6 +9,9 @@ import { storeLabel } from "@/lib/branch-labels";
 import { matchesSearch } from "@/lib/search-text";
 
 import { ActionIcon } from "@/components/ActionIcon";
+import AssetSpecSheet from "@/components/assets/AssetSpecSheet";
+import { PhotoGallery } from "@/components/DocumentPhotos";
+import { MAX_ASSET_SPECS, parseSpecPaste, type AssetSpec } from "@/lib/asset-catalog-specs";
 // Xếp theo tên kiểu tiếng Việt (Đ sau D, dấu đúng chỗ); trùng tên thì theo mã.
 const nameCollator = new Intl.Collator("vi", { sensitivity: "base", numeric: true });
 
@@ -26,6 +29,9 @@ export type CatalogItem = {
   departmentCode: string | null;
   unit: string | null;
   note: string | null;
+  /** Thông số kỹ thuật (khách 23/12/2026) — mọi đợt / nhà hàng dùng mã đều thấy. */
+  specifications: AssetSpec[];
+  imageCount: number;
   status: string;
   usage: { lotCount: number; branchCodes: string[]; departmentCodes: string[]; quantity: number; originalCost: number; inUse: number };
 };
@@ -39,17 +45,22 @@ type Props = {
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  /**
+   * Nhập thông số + ảnh của mã (khách 23/12/2026): quyền Sửa, hoặc tick riêng "Nhập thông số & ảnh"
+   * trong phạm vi phòng ban (lib/asset-spec-permission). Không có quyền Sửa thì chỉ khai thông số.
+   */
+  canEditSpecsOf: (item: CatalogItem) => boolean;
   /** Sau khi đổi tên: danh sách hồ sơ tải lại để hiện tên mới. */
   onChanged: () => void;
   /** Tạo hồ sơ (đợt mua) từ một mã của danh mục. */
   onCreateRecord: (item: CatalogItem) => void;
 };
 
-const emptyForm = { code: "", name: "", assetGroup: "", departmentCode: "", unit: "", note: "", status: "ACTIVE" };
+const emptyForm = { code: "", name: "", assetGroup: "", departmentCode: "", unit: "", note: "", status: "ACTIVE", specifications: [] as AssetSpec[] };
 const money = (value: number) => new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(value || 0);
 const qty = (value: number) => new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(value || 0);
 
-export default function AssetCatalogPanel({ headers, assetGroups, departments, canCreate, canEdit, canDelete, onChanged, onCreateRecord }: Props) {
+export default function AssetCatalogPanel({ headers, assetGroups, departments, canCreate, canEdit, canDelete, canEditSpecsOf, onChanged, onCreateRecord }: Props) {
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
@@ -68,6 +79,12 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
   const [mergeTarget, setMergeTarget] = useState("");
   const [mergeError, setMergeError] = useState<string | null>(null);
   const [mergeBusy, setMergeBusy] = useState(false);
+  const [specView, setSpecView] = useState<CatalogItem | null>(null);
+  /** Đang sửa bằng quyền "Nhập thông số & ảnh": chỉ ô thông số mở. */
+  const specsOnly = Boolean(editing) && !canEdit;
+  const [photoItem, setPhotoItem] = useState<CatalogItem | null>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
 
   const load = async () => {
     const response = await fetch("/api/assets/catalog", { headers: headers() });
@@ -93,7 +110,7 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
     if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
     if (usageFilter === "USED" && item.usage.lotCount === 0) return false;
     if (usageFilter === "UNUSED" && item.usage.lotCount > 0) return false;
-    return matchesSearch(search, [item.code, item.name, item.note]);
+    return matchesSearch(search, [item.code, item.name, item.note, ...(item.specifications || []).flatMap((spec) => [spec.label, spec.value])]);
   }).sort((a, b) => nameCollator.compare(a.name, b.name) || nameCollator.compare(a.code, b.code)), [items, groupFilter, statusFilter, usageFilter, search]);
 
   const startCreate = () => {
@@ -104,7 +121,8 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
   };
   const startEdit = (item: CatalogItem) => {
     setEditing(item);
-    setForm({ code: item.code, name: item.name, assetGroup: item.assetGroup, departmentCode: item.departmentCode || "", unit: item.unit || "", note: item.note || "", status: item.status });
+    setForm({ code: item.code, name: item.name, assetGroup: item.assetGroup, departmentCode: item.departmentCode || "", unit: item.unit || "", note: item.note || "", status: item.status, specifications: (item.specifications || []).map((spec) => ({ ...spec })) });
+    setPasteOpen(false);
     setShowForm(true);
     setMessage(null);
   };
@@ -117,7 +135,7 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
       const response = await fetch("/api/assets/catalog", {
         method: editing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json", ...headers() },
-        body: JSON.stringify(editing ? { id: editing.id, ...form, code: undefined } : form),
+        body: JSON.stringify(editing ? (specsOnly ? { id: editing.id, specifications: form.specifications } : { id: editing.id, ...form, code: undefined }) : form),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -127,7 +145,7 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
       setMessage({
         tone: "ok",
         text: editing
-          ? `Đã lưu mã ${editing.code}${payload.renamedRecords ? ` — đổi tên ${payload.renamedRecords} hồ sơ đang dùng mã này` : ""}.`
+          ? `Đã lưu ${specsOnly ? "thông số mã" : "mã"} ${editing.code}${payload.renamedRecords ? ` — đổi tên ${payload.renamedRecords} hồ sơ đang dùng mã này` : ""}.`
           : `Đã tạo mã ${payload.code} - ${payload.name}.`,
       });
       setShowForm(false);
@@ -202,6 +220,24 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
     }
   };
 
+  const setSpec = (index: number, patch: Partial<AssetSpec>) => setForm((v) => ({ ...v, specifications: v.specifications.map((spec, i) => (i === index ? { ...spec, ...patch } : spec)) }));
+  const addSpec = () => setForm((v) => ({ ...v, specifications: [...v.specifications, { label: "", value: "" }].slice(0, MAX_ASSET_SPECS) }));
+  const removeSpec = (index: number) => setForm((v) => ({ ...v, specifications: v.specifications.filter((_, i) => i !== index) }));
+  const moveSpec = (index: number, delta: number) => setForm((v) => {
+    const list = [...v.specifications];
+    const target = index + delta;
+    if (target < 0 || target >= list.length) return v;
+    [list[index], list[target]] = [list[target], list[index]];
+    return { ...v, specifications: list };
+  });
+  const applyPaste = () => {
+    const rows = parseSpecPaste(pasteText);
+    if (rows.length) setForm((v) => ({ ...v, specifications: [...v.specifications.filter((spec) => spec.label || spec.value), ...rows].slice(0, MAX_ASSET_SPECS) }));
+    setPasteText("");
+    setPasteOpen(false);
+  };
+  const specSummary = (item: CatalogItem) => (item.specifications || []).slice(0, 3).map((spec) => `${spec.label}: ${spec.value}`).join(" · ");
+
   const inputClass = "mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white disabled:bg-slate-100 disabled:text-slate-500";
   const usedCount = items.filter((item) => item.usage.lotCount > 0).length;
 
@@ -211,9 +247,11 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
         <form onSubmit={submit} className="bg-white border border-slate-200 rounded-xl shadow-sm p-5 space-y-4 h-fit">
           <div>
             <p className="text-xs font-bold text-blue-600 uppercase">Danh mục mã</p>
-            <h2 className="font-bold text-lg text-slate-900 mt-0.5">{editing ? `Sửa mã ${editing.code}` : "Tạo mã tài sản / CCDC"}</h2>
+            <h2 className="font-bold text-lg text-slate-900 mt-0.5">{editing ? `${specsOnly ? "Thông số mã" : "Sửa mã"} ${editing.code}` : "Tạo mã tài sản / CCDC"}</h2>
             <p className="text-[11px] text-slate-500 mt-1">
-              {editing
+              {specsOnly
+                ? "Bạn nhập được thông số kỹ thuật và ảnh; tên, nhóm, phòng ban do kế toán sửa."
+                : editing
                 ? "Đổi tên áp dụng cho mọi đợt, mọi nhà hàng đang dùng mã này. Mã đã có hồ sơ thì không đổi nhóm."
                 : "Tạo mã trước, rồi bấm Tạo hồ sơ ở dòng của mã để ghi đợt mua (ngày mua, nguyên giá, số kỳ phân bổ)."}
             </p>
@@ -238,18 +276,18 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
               </label>
               <label className="text-xs font-bold text-slate-600 block">
                 Tên tài sản / CCDC *
-                <input className={inputClass} value={form.name} onChange={(e) => setForm((v) => ({ ...v, name: e.target.value }))} required />
+                <input className={inputClass} value={form.name} onChange={(e) => setForm((v) => ({ ...v, name: e.target.value }))} required disabled={specsOnly} />
               </label>
               <label className="text-xs font-bold text-slate-600 block">
                 Nhóm *
-                <select className={inputClass} value={form.assetGroup} onChange={(e) => setForm((v) => ({ ...v, assetGroup: e.target.value }))} disabled={Boolean(editing && editing.usage.lotCount > 0)} required>
+                <select className={inputClass} value={form.assetGroup} onChange={(e) => setForm((v) => ({ ...v, assetGroup: e.target.value }))} disabled={specsOnly || Boolean(editing && editing.usage.lotCount > 0)} required>
                   <option value="">Chọn nhóm</option>
                   {assetGroups.map((group) => <option key={group.code} value={group.code}>{group.label}</option>)}
                 </select>
               </label>
               <label className="text-xs font-bold text-slate-600 block">
                 Phòng ban mặc định
-                <select className={inputClass} value={form.departmentCode} onChange={(e) => setForm((v) => ({ ...v, departmentCode: e.target.value }))}>
+                <select className={inputClass} value={form.departmentCode} onChange={(e) => setForm((v) => ({ ...v, departmentCode: e.target.value }))} disabled={specsOnly}>
                   <option value="">Không chọn</option>
                   {departments.map((department) => <option key={department.code} value={department.code}>{department.label}</option>)}
                 </select>
@@ -257,12 +295,12 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
               <div className="grid grid-cols-2 gap-3">
                 <label className="text-xs font-bold text-slate-600 block">
                   ĐVT
-                  <input className={inputClass} value={form.unit} onChange={(e) => setForm((v) => ({ ...v, unit: e.target.value }))} placeholder="cái, bộ..." />
+                  <input className={inputClass} value={form.unit} onChange={(e) => setForm((v) => ({ ...v, unit: e.target.value }))} placeholder="cái, bộ..." disabled={specsOnly} />
                 </label>
                 {editing && (
                   <label className="text-xs font-bold text-slate-600 block">
                     Trạng thái
-                    <select className={inputClass} value={form.status} onChange={(e) => setForm((v) => ({ ...v, status: e.target.value }))}>
+                    <select className={inputClass} value={form.status} onChange={(e) => setForm((v) => ({ ...v, status: e.target.value }))} disabled={specsOnly}>
                       <option value="ACTIVE">Đang dùng</option>
                       <option value="INACTIVE">Ngưng</option>
                     </select>
@@ -271,8 +309,52 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
               </div>
               <label className="text-xs font-bold text-slate-600 block">
                 Ghi chú
-                <textarea className={`${inputClass} h-16 resize-none`} value={form.note} onChange={(e) => setForm((v) => ({ ...v, note: e.target.value }))} />
+                <textarea className={`${inputClass} h-16 resize-none`} value={form.note} onChange={(e) => setForm((v) => ({ ...v, note: e.target.value }))} disabled={specsOnly} />
               </label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-600">Thông số kỹ thuật</p>
+                  <button type="button" onClick={() => setPasteOpen((open) => !open)} className="text-[11px] font-bold text-blue-700 hover:underline">
+                    {pasteOpen ? "Đóng dán" : "Dán nhiều dòng"}
+                  </button>
+                </div>
+                {pasteOpen && (
+                  <div className="space-y-1.5 rounded-lg border border-blue-200 bg-blue-50/50 p-2">
+                    <textarea
+                      className={`${inputClass} mt-0 h-24 font-mono text-[11px]`}
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      placeholder={"Mỗi dòng một thông số, dán từ Excel (2 cột) hoặc gõ Tên: Giá trị\nCông suất: 3000 W\nSức chứa: 50 kg"}
+                    />
+                    <button type="button" onClick={applyPaste} disabled={!pasteText.trim()} className="rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50">Thêm vào bảng</button>
+                  </div>
+                )}
+                {form.specifications.map((spec, index) => (
+                  <div key={index} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto_auto] items-start gap-1">
+                    <input className={`${inputClass} mt-0 px-2 py-1.5 text-xs`} value={spec.label} onChange={(e) => setSpec(index, { label: e.target.value })} placeholder="Tên (vd. Công suất)" maxLength={120} />
+                    <input className={`${inputClass} mt-0 px-2 py-1.5 text-xs`} value={spec.value} onChange={(e) => setSpec(index, { value: e.target.value })} placeholder="Giá trị (vd. 3000 W)" maxLength={500} />
+                    <span className="flex shrink-0 flex-col">
+                      <button type="button" onClick={() => moveSpec(index, -1)} disabled={index === 0} className="text-slate-400 hover:text-slate-700 disabled:opacity-30" title="Lên"><span className="material-symbols-outlined text-sm leading-none">expand_less</span></button>
+                      <button type="button" onClick={() => moveSpec(index, 1)} disabled={index === form.specifications.length - 1} className="text-slate-400 hover:text-slate-700 disabled:opacity-30" title="Xuống"><span className="material-symbols-outlined text-sm leading-none">expand_more</span></button>
+                    </span>
+                    <button type="button" onClick={() => removeSpec(index)} className="mt-1 shrink-0 text-slate-400 hover:text-rose-600" title="Bỏ dòng"><span className="material-symbols-outlined text-base">close</span></button>
+                  </div>
+                ))}
+                {form.specifications.length < MAX_ASSET_SPECS && (
+                  <button type="button" onClick={addSpec} className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline">
+                    <span className="material-symbols-outlined text-sm">add</span>Thêm dòng thông số
+                  </button>
+                )}
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                {editing ? (
+                  <button type="button" onClick={() => setPhotoItem(editing)} className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline">
+                    <span className="material-symbols-outlined text-sm">add_photo_alternate</span>Ảnh của mã ({editing.imageCount || 0})
+                  </button>
+                ) : (
+                  <span>Tạo mã xong, bấm Sửa hoặc nút Ảnh ở dòng của mã để thêm ảnh.</span>
+                )}
+              </div>
               <div className="flex gap-2">
                 <button type="button" onClick={() => { setShowForm(false); setEditing(null); }} className="flex-1 rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">Huỷ</button>
                 <button type="submit" disabled={saving} className="flex-1 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 text-sm font-bold">
@@ -340,6 +422,14 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
                   <td className="px-3 py-2.5">
                     <span className="font-medium text-slate-800">{item.name}</span>
                     {item.note && <p className="text-[11px] text-slate-400">{item.note}</p>}
+                    {(item.specifications?.length > 0 || item.imageCount > 0) && (
+                      <button type="button" onClick={() => setSpecView(item)} className="mt-0.5 flex max-w-[360px] items-center gap-1 text-left text-[11px] text-blue-700 hover:underline" title="Xem thông số kỹ thuật và ảnh">
+                        <span className="material-symbols-outlined text-sm">{item.imageCount ? "photo_library" : "list_alt"}</span>
+                        <span className="truncate">
+                          {item.specifications?.length ? `${item.specifications.length} thông số${item.imageCount ? ` · ${item.imageCount} ảnh` : ""} — ${specSummary(item)}` : `${item.imageCount} ảnh`}
+                        </span>
+                      </button>
+                    )}
                   </td>
                   <td className="px-3 py-2.5">{groupLabel(item.assetGroup)}</td>
                   <td className="px-3 py-2.5">
@@ -359,7 +449,14 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
                     {canCreate && item.status === "ACTIVE" && (
                       <button type="button" onClick={() => onCreateRecord(item)} className="text-[11px] font-bold text-emerald-700 hover:underline mr-3" title="Ghi hồ sơ / đợt mua mới cho mã này">Tạo hồ sơ</button>
                     )}
+                    <button type="button" onClick={() => setSpecView(item)} className="text-[11px] font-bold text-blue-700 hover:underline mr-3" title="Xem thông số kỹ thuật và ảnh của mã">Thông số</button>
+                    {canEditSpecsOf(item) && (
+                      <button type="button" onClick={() => setPhotoItem(item)} className="text-[11px] font-bold text-slate-700 hover:underline mr-3" title="Thêm / xem ảnh của mã">Ảnh{item.imageCount ? ` (${item.imageCount})` : ""}</button>
+                    )}
                     {canEdit && <ActionIcon kind="edit" title="Sửa" onClick={() => startEdit(item)} />}
+                    {!canEdit && canEditSpecsOf(item) && (
+                      <button type="button" onClick={() => startEdit(item)} className="text-[11px] font-bold text-emerald-700 hover:underline mr-3" title="Nhập thông số kỹ thuật cho mã này">Nhập thông số</button>
+                    )}
                     {canEdit && canDelete && (
                       <button type="button" onClick={() => startMerge(item)} className="text-[11px] font-bold text-amber-700 hover:underline mr-3" title="Gộp mã này vào một mã khác (mã tạo trùng)">Gộp</button>
                     )}
@@ -407,6 +504,24 @@ export default function AssetCatalogPanel({ headers, assetGroups, departments, c
             </div>
           </div>
         </div>
+      )}
+
+      {specView && (
+        <AssetSpecSheet code={specView.code} name={specView.name} headers={headers} canEditImages={canEditSpecsOf(specView)} onClose={() => { setSpecView(null); void load(); }} />
+      )}
+      {photoItem && (
+        <PhotoGallery
+          entityType="AssetCatalogItem"
+          entityId={photoItem.id}
+          code={photoItem.code}
+          apiBase="/api/assets/catalog/images"
+          title={`Ảnh mã ${photoItem.code} - ${photoItem.name}`}
+          emptyText="Mã chưa có ảnh"
+          canAdd={canEditSpecsOf(photoItem)}
+          canDelete={canEditSpecsOf(photoItem)}
+          onClose={() => setPhotoItem(null)}
+          onChanged={() => void load()}
+        />
       )}
 
       <ConfirmDeleteDialog

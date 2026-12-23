@@ -25,6 +25,8 @@ import { resolveInitialBranchScope } from "@/components/BranchScopeSelect";
 import { defaultAssetCodePrefix } from "@/lib/asset-code-generator";
 import { matchesSearch } from "@/lib/search-text";
 import AssetCatalogPanel, { type CatalogItem } from "@/components/assets/AssetCatalogPanel";
+import AssetSpecSheet, { AssetSpecDetails } from "@/components/assets/AssetSpecSheet";
+import { allowedAssetViews, assetCatalogTabOpen, assetSpecDepartmentAllowed, canEditAssetCatalog, canEditAssetSpecs } from "@/lib/asset-spec-permission";
 
 type MasterItem = {
   id: string;
@@ -165,6 +167,8 @@ export default function AssetsPage() {
   const [loading, setLoading] = useState(true);
   /** Tài sản đang sửa; null nghĩa là biểu mẫu đang ở chế độ tạo mới. */
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
+  /** Hồ sơ đang mở khung Thông số kỹ thuật (khai ở Danh mục mã — khách 23/12/2026). */
+  const [specAsset, setSpecAsset] = useState<{ code: string; name: string; departmentCode: string | null } | null>(null);
   const [deletingAsset, setDeletingAsset] = useState<Asset | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -214,10 +218,16 @@ export default function AssetsPage() {
   }, [router]);
 
   const canCreate = user ? canPerformAction(user, "create") : false;
-  const canEditCatalog = user ? canPerformAction(user, "edit") : false;
+  // Sửa cả danh mục cần quyền Sửa + tab Danh mục mã (lib/asset-spec-permission, khách 23/12/2026).
+  const canEditCatalog = user ? canEditAssetCatalog(user) : false;
   const canDeleteCatalog = user ? canPerformAction(user, "delete") : false;
   /** "records" = hồ sơ từng đợt mua; "catalog" = Danh mục mã (master list, 12/10/2026). */
-  const [view, setView] = useState<"records" | "catalog">("records");
+  const [pickedView, setView] = useState<"records" | "catalog">("records");
+  /** Tab tick ở Phân quyền (khách 23/12/2026): chỉ tick "Nhập thông số & ảnh" thì chỉ thấy Danh mục mã. */
+  const assetViews = user ? allowedAssetViews(user) : (["records", "catalog"] as const);
+  const view = assetViews.includes(pickedView) ? pickedView : assetViews[0];
+  /** Nhập thông số + ảnh của một mã — quyền Sửa, hoặc tick riêng trong phạm vi phòng ban. */
+  const canEditSpecsFor = (departmentCodes: Array<string | null | undefined>) => Boolean(user) && canEditAssetSpecs(user) && assetSpecDepartmentAllowed(user, departmentCodes);
   /** Tài sản được trỏ tới từ link chứng từ (/open/<mã> → ?code=&branch=): lọc mã, tô sáng dòng. */
   const [focusCode, setFocusCode] = useState("");
   useEffect(() => {
@@ -874,7 +884,7 @@ export default function AssetsPage() {
 
         {/* Hồ sơ từng đợt mua | Danh mục mã (giống tab Mặt hàng bên Kho). */}
         <div className="flex flex-wrap gap-2">
-          {([["records", "Hồ sơ tài sản & CCDC", "inventory_2"], ["catalog", "Danh mục mã", "list_alt"]] as const).map(([key, label, icon]) => (
+          {([["records", "Hồ sơ tài sản & CCDC", "inventory_2"], ["catalog", "Danh mục mã", "list_alt"]] as const).filter(([key]) => assetViews.includes(key)).map(([key, label, icon]) => (
             <button
               key={key}
               type="button"
@@ -891,9 +901,10 @@ export default function AssetsPage() {
             headers={getSessionHeaders}
             assetGroups={assetGroupOptions}
             departments={departments.map((department) => ({ code: department.code, label: department.name }))}
-            canCreate={canCreate}
+            canCreate={canCreate && assetCatalogTabOpen(user)}
             canEdit={canEditCatalog}
-            canDelete={canDeleteCatalog}
+            canDelete={canDeleteCatalog && assetCatalogTabOpen(user)}
+            canEditSpecsOf={(item) => canEditSpecsFor([item.departmentCode, ...(item.usage.departmentCodes || [])])}
             onChanged={() => void loadAssets()}
             onCreateRecord={startRecordFromCatalog}
           />
@@ -1295,6 +1306,15 @@ export default function AssetsPage() {
                 />
               </label>
 
+              {(editingAsset || (form.reuseCode && form.code)) && (
+                <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+                  <p className="text-xs font-bold text-slate-600">
+                    Thông số kỹ thuật <span className="font-normal text-slate-400">— theo Danh mục mã, sửa ở tab Danh mục mã</span>
+                  </p>
+                  <AssetSpecDetails code={editingAsset?.code || form.code} headers={getSessionHeaders} canEditImages={canEditSpecsFor([editingAsset?.departmentCode || form.departmentCode])} compact />
+                </div>
+              )}
+
               {!editingAsset && (
                 <button type="button" onClick={addPurchaseLine} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-50">
                   <span className="material-symbols-outlined text-lg">playlist_add</span>Thêm dòng vào phiếu
@@ -1617,6 +1637,9 @@ export default function AssetsPage() {
                                   NCC: {asset.supplierName || "-"}
                                   {asset.note && ` · ${asset.note}`}
                                 </p>
+                                <button type="button" onClick={() => setSpecAsset({ code: asset.code, name: asset.name, departmentCode: asset.departmentCode || null })} className="inline-flex items-center gap-0.5 text-[11px] font-bold text-blue-700 hover:underline" title="Thông số kỹ thuật và ảnh của mã (khai ở Danh mục mã)">
+                                  <span className="material-symbols-outlined text-sm">list_alt</span>Thông số
+                                </button>
                                 {asset.purchaseDocCode && (
                                   <p className="text-[11px] font-medium text-slate-600">
                                     Phiếu mua{" "}
@@ -1773,6 +1796,9 @@ export default function AssetsPage() {
           </p>
         ) : null}
       </ConfirmDeleteDialog>
+      {specAsset && (
+        <AssetSpecSheet code={specAsset.code} name={specAsset.name} headers={getSessionHeaders} canEditImages={canEditSpecsFor([specAsset.departmentCode])} onClose={() => setSpecAsset(null)} />
+      )}
     </div>
   );
 }

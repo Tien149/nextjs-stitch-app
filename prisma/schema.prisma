@@ -652,6 +652,10 @@ model AssetCatalogItem {
   departmentCode String?
   unit           String?
   note           String?
+  /// Thông số kỹ thuật (khách 23/12/2026): mảng [{ label, value }] theo thứ tự khai — vd. Công suất
+  /// 3000 W, Sức chứa 50 kg. Khai một lần ở danh mục, mọi đợt / nhà hàng dùng mã đều thấy. Ảnh của
+  /// mã lưu ở DocumentImage (entityType "AssetCatalogItem").
+  specifications Json?
   status         String    @default("ACTIVE")
   createdBy      String?
   createdAt      DateTime  @default(now())

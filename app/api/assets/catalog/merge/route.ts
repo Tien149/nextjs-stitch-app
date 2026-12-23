@@ -3,6 +3,7 @@ import { requireMenuAction } from "@/lib/api-auth";
 import { prismaRaw } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit-log";
 import { AssetMergeError, mergeAssetCodes } from "@/lib/asset-catalog";
+import { assetCatalogTabOpen } from "@/lib/asset-spec-permission";
 
 /**
  * Gộp mã Tài sản / CCDC: hồ sơ của mã bỏ thành đợt của mã giữ lại — xem mergeAssetCodes.
@@ -16,6 +17,7 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const canDelete = requireMenuAction(request, menuHref, "delete");
   if (!canDelete.ok) return canDelete.response;
+  if (!assetCatalogTabOpen(auth.session)) return NextResponse.json({ error: "Gộp mã cần quyền tab Danh mục mã" }, { status: 403 });
   try {
     const body = await request.json();
     const sourceCode = text(body.sourceCode).toUpperCase();

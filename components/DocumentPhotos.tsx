@@ -9,7 +9,7 @@ import { compressPhoto, MAX_PHOTOS, photosPayload } from "@/components/DocumentP
  * mở khung xem; ai có quyền thì thêm / xoá ảnh ngay trong khung.
  */
 
-export type PhotoEntityType = "InventoryTransaction" | "InventoryTransferRequest";
+export type PhotoEntityType = "InventoryTransaction" | "InventoryTransferRequest" | "AssetCatalogItem";
 
 type PhotoMeta = { id: string; fileName: string; width: number | null; height: number | null; uploadedBy: string | null; createdAt: string };
 
@@ -80,7 +80,11 @@ export function DocumentPhotosButton({ entityType, entityId, code, count, canAdd
   );
 }
 
-function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, onChanged }: {
+/**
+ * Khung xem / thêm / xoá ảnh. Mặc định là ảnh chứng từ kho (/api/document-images); ảnh mã Tài sản /
+ * CCDC dùng apiBase="/api/assets/catalog/images" (khách 23/12/2026).
+ */
+export function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, onChanged, apiBase = "/api/document-images", title, emptyText = "Phiếu chưa có ảnh" }: {
   entityType: PhotoEntityType;
   entityId: string;
   code: string;
@@ -88,6 +92,9 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
   canDelete: boolean;
   onClose: () => void;
   onChanged?: () => void;
+  apiBase?: string;
+  title?: string;
+  emptyText?: string;
 }) {
   const [photos, setPhotos] = useState<PhotoMeta[] | null>(null);
   const [zoom, setZoom] = useState<PhotoMeta | null>(null);
@@ -98,7 +105,7 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
   useEffect(() => {
     let cancelled = false;
     const params = new URLSearchParams({ entityType, entityId });
-    void fetch(`/api/document-images?${params.toString()}`).then(async (response) => {
+    void fetch(`${apiBase}?${params.toString()}`).then(async (response) => {
       const body = (await response.json().catch(() => ({}))) as { images?: PhotoMeta[]; error?: string };
       if (cancelled) return;
       if (!response.ok) {
@@ -111,7 +118,7 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
     return () => {
       cancelled = true;
     };
-  }, [entityId, entityType, version]);
+  }, [apiBase, entityId, entityType, version]);
 
   const addPhotos = async (files: File[]) => {
     if (files.length === 0) return;
@@ -125,7 +132,7 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
         setMessage(`Phiếu đã đủ ${MAX_PHOTOS} ảnh.`);
         return;
       }
-      const response = await fetch("/api/document-images", {
+      const response = await fetch(apiBase, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ entityType, entityId, images: photosPayload(compressed) }),
@@ -148,7 +155,7 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
     if (!window.confirm("Xoá ảnh này khỏi phiếu?")) return;
     setBusy(true);
     setMessage("");
-    const response = await fetch(`/api/document-images?id=${encodeURIComponent(photo.id)}`, { method: "DELETE" });
+    const response = await fetch(`${apiBase}?id=${encodeURIComponent(photo.id)}`, { method: "DELETE" });
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     setBusy(false);
     if (!response.ok) {
@@ -164,7 +171,7 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="w-full max-w-3xl rounded-xl bg-white shadow-xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          <h3 className="font-bold text-slate-900">Ảnh chứng từ {code}</h3>
+          <h3 className="font-bold text-slate-900">{title || `Ảnh chứng từ ${code}`}</h3>
           <button type="button" className="icon-button" title="Đóng" onClick={onClose}>
             <span className="material-symbols-outlined text-lg">close</span>
           </button>
@@ -174,13 +181,13 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
           {photos === null ? (
             <p className="py-8 text-center text-sm text-slate-500">Đang tải ảnh…</p>
           ) : photos.length === 0 ? (
-            <p className="py-8 text-center text-sm text-amber-700">Phiếu chưa có ảnh{canAdd ? " — bấm “Thêm ảnh” để bổ sung." : "."}</p>
+            <p className="py-8 text-center text-sm text-amber-700">{emptyText}{canAdd ? " — bấm “Thêm ảnh” để bổ sung." : "."}</p>
           ) : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {photos.map((photo) => (
                 <button key={photo.id} type="button" className="group relative aspect-square overflow-hidden rounded-lg border border-slate-200 bg-slate-100" onClick={() => setZoom(photo)}>
                   {/* eslint-disable-next-line @next/next/no-img-element -- ảnh lấy từ API có kiểm quyền */}
-                  <img src={`/api/document-images?id=${photo.id}`} alt={photo.fileName} loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                  <img src={`${apiBase}?id=${photo.id}`} alt={photo.fileName} loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
                   <span className="absolute inset-x-0 bottom-0 truncate bg-slate-900/60 px-2 py-0.5 text-left text-[10px] text-white">
                     {photo.uploadedBy || ""} · {new Date(photo.createdAt).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
                   </span>
@@ -213,7 +220,7 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
           <div className="flex items-center justify-between gap-2 px-3 py-2 text-white">
             <span className="truncate text-sm">{zoom.fileName}</span>
             <span className="flex gap-2">
-              <a className="grid h-9 w-9 place-items-center rounded-lg bg-white/10 hover:bg-white/20" href={`/api/document-images?id=${zoom.id}`} target="_blank" rel="noreferrer" title="Mở ảnh gốc">
+              <a className="grid h-9 w-9 place-items-center rounded-lg bg-white/10 hover:bg-white/20" href={`${apiBase}?id=${zoom.id}`} target="_blank" rel="noreferrer" title="Mở ảnh gốc">
                 <span className="material-symbols-outlined text-lg">open_in_new</span>
               </a>
               {canDelete && (
@@ -228,7 +235,7 @@ function PhotoGallery({ entityType, entityId, code, canAdd, canDelete, onClose, 
           </div>
           <div className="flex min-h-0 flex-1 items-center justify-center p-2" onMouseDown={(event) => { if (event.target === event.currentTarget) setZoom(null); }}>
             {/* eslint-disable-next-line @next/next/no-img-element -- ảnh lấy từ API có kiểm quyền */}
-            <img src={`/api/document-images?id=${zoom.id}`} alt={zoom.fileName} className="max-h-full max-w-full object-contain" />
+            <img src={`${apiBase}?id=${zoom.id}`} alt={zoom.fileName} className="max-h-full max-w-full object-contain" />
           </div>
         </div>
       )}

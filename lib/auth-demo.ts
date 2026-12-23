@@ -425,6 +425,14 @@ export const moduleTabs: Record<string, Array<{ id: string; label: string }>> = 
     { id: "stocktake-explanation", label: "Giải trình kiểm kê" },
     { id: "stocktake-result", label: "Kết quả kiểm kê" },
   ],
+  // Khách 23/12/2026: các bộ phận nhập thông số kỹ thuật + ảnh cho mã tài sản/CCDC mà không cần
+  // quyền Sửa tài sản (đổi tên, nhóm, nguyên giá) — tick riêng "Nhập thông số & ảnh". Vai trò chỉ
+  // mục trần "/assets" thì như cũ: mở đủ hai tab, thông số theo quyền Sửa (lib/asset-spec-permission).
+  "/assets": [
+    { id: "records", label: "Hồ sơ tài sản & CCDC" },
+    { id: "catalog", label: "Danh mục mã" },
+    { id: "specs", label: "Nhập thông số & ảnh" },
+  ],
   "/assets/operations": [
     { id: "depreciation", label: "Khấu hao" },
     { id: "maintenance", label: "Bảo trì" },
