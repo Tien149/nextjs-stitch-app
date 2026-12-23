@@ -1247,6 +1247,23 @@ export async function GET(request: Request) {
         orderBy: [{ branch: "asc" }, { code: "asc" }],
       }),
     ]);
+    /**
+     * Xuất chi tiết điều chuyển theo tuyến nhà hàng (khách 23/12/2026): phiếu nhận đi qua kho đi
+     * đường (DD-…) không mang kho xuất gốc → gắn kho xuất của phiếu chờ duyệt; phiếu chuyển đi
+     * "-DI" gắn trạng thái phiếu chờ duyệt để bản xuất chỉ tính mỗi lần điều chuyển một dòng.
+     */
+    const transferRequestCodes = [...new Set(transferTransactions.map((row) => row.code.replace(/-DI\d*$/, "")))];
+    const transferRequestByCode = new Map(
+      (transferRequestCodes.length
+        ? await prisma.inventoryTransferRequest.findMany({ where: { code: { in: transferRequestCodes } }, select: { code: true, warehouseCode: true, status: true } })
+        : []
+      ).map((request) => [request.code, request]),
+    );
+    const transferTransactionsWithRoute = transferTransactions.map((row) => {
+      const request = transferRequestByCode.get(row.code.replace(/-DI\d*$/, ""));
+      return request ? { ...row, transferSourceWarehouseCode: request.warehouseCode, transferRequestStatus: request.status } : row;
+    });
+
     const transferRequests = openTransferRequests
       .map((request) => ({ ...request, canApprove: canReceiveTransfer(auth.session, request), canEdit: canSendTransfer(auth.session, request) }))
       .filter((request) => request.canApprove || request.canEdit);
@@ -1477,7 +1494,7 @@ export async function GET(request: Request) {
     ]);
     const issuePnlItems = issuePnlCandidates(pnlItemRows, pnlGroupRows);
 
-    const payload: Record<string, unknown> = { issuePnlItems, items, balances, transactions, flowTransactions, flowTruncated, transferTransactions, transferRequests, transferDestinations, wasteTransactions, partners, flowRange: { from: isoDay(flowFrom), to: isoDay(flowTo) }, recipes: recipesWithCost, warehouses, warehouseBranches, stocktakes, stockSummary, ...movementPayload(stockMovements, searchParams), itemGroups, revenueGroups, itemRevenueGroups, receiptCategories, costSummary, productKitchenKinds, recipeUsage, wasteReport, pendingSales };
+    const payload: Record<string, unknown> = { issuePnlItems, items, balances, transactions, flowTransactions, flowTruncated, transferTransactions: transferTransactionsWithRoute, transferRequests, transferDestinations, wasteTransactions, partners, flowRange: { from: isoDay(flowFrom), to: isoDay(flowTo) }, recipes: recipesWithCost, warehouses, warehouseBranches, stocktakes, stockSummary, ...movementPayload(stockMovements, searchParams), itemGroups, revenueGroups, itemRevenueGroups, receiptCategories, costSummary, productKitchenKinds, recipeUsage, wasteReport, pendingSales };
     // Phần không xin thì bỏ hẳn khỏi phản hồi (không trả mảng rỗng) để màn hình giữ số đã tải trước đó.
     if (sections) {
       for (const [section, keys] of Object.entries(INVENTORY_SECTION_KEYS)) {

@@ -9,6 +9,7 @@ import { FilterApplyButton } from "@/components/FilterApplyButton";
 import { DateInput, DateTimeInput, DateWithTimeInput, MonthInput } from "@/components/DateInput";
 import { ModuleFrame, ModuleTabs } from "@/components/ModuleFrame";
 import { storeLabel, visibleStoreOptions } from "@/lib/branch-labels";
+import { exportRowsToExcel } from "@/lib/export-table-excel";
 import { isTransferDestination } from "@/lib/warehouse-scope";
 import { movementTypeLabel } from "@/lib/inventory-movement-labels";
 import { goodsGroupKey, normalizeGoodsGroup } from "@/lib/goods-group";
@@ -70,6 +71,9 @@ type Transaction = { id: string; code: string; transactionType: string; subType:
   pnlItemCode?: string | null;
   /** Lịch phân bổ chi phí của phiếu Xuất khác (PB-<mã phiếu>): số tháng + số kỳ đã ghi nhận. */
   allocation?: { months: number; postedPeriods: number };
+  /** Điều chuyển qua phiếu chờ duyệt: kho xuất gốc + trạng thái phiếu chờ duyệt (máy chủ gắn, 23/12/2026). */
+  transferSourceWarehouseCode?: string | null;
+  transferRequestStatus?: string | null;
   /** Chi phí mua hàng của phiếu nhập mua — đã phân bổ vào giá nhập từng dòng (lib/purchase-cost.ts). */
   purchaseCost?: number;
   /** Phiếu chế biến của rã BOM trên danh sách Nhập/Xuất kho chỉ mang 3 dòng đầu — số tổng nằm ở đây (xem compactFlowDocument). */
@@ -342,6 +346,10 @@ export default function InventoryPage() {
   const [transferToWarehouse, setTransferToWarehouse] = useState("ALL");
   // Cửa hàng: phiếu mà cửa hàng này là bên chuyển HOẶC bên nhận. Ô tìm: mã / tên hàng, số phiếu.
   const [transferStore, setTransferStore] = useState("ALL");
+  // Tuyến nhà hàng chuyển → nhà hàng nhận + phạm vi liên nhà hàng / nội bộ (khách 23/12/2026).
+  const [transferFromStore, setTransferFromStore] = useState("ALL");
+  const [transferToStore, setTransferToStore] = useState("ALL");
+  const [transferScope, setTransferScope] = useState<"ALL" | "CROSS" | "INTERNAL">("ALL");
   const [transferSearch, setTransferSearch] = useState("");
   // Bộ lọc danh sách phiếu hủy — khoảng ngày cũng dùng chung flowRange (tải lại từ máy chủ).
   const [wasteStore, setWasteStore] = useState("ALL");
@@ -374,10 +382,13 @@ export default function InventoryPage() {
   const wasteReportDraft = useFilterDraft(wasteReportFilter, setWasteReportFilter);
   /** Thanh lọc Điều chuyển: chỉ chạy khi bấm Lọc (khách 28/10/2026). Ngày dùng chung với Nhập / Xuất. */
   const transferFilter = useFilterDraft(
-    { search: transferSearch, store: transferStore, from: flowRange.from, to: flowRange.to, fromTime: flowRange.fromTime, toTime: flowRange.toTime, fromWarehouse: transferFromWarehouse, toWarehouse: transferToWarehouse },
+    { search: transferSearch, store: transferStore, fromStore: transferFromStore, toStore: transferToStore, scope: transferScope, from: flowRange.from, to: flowRange.to, fromTime: flowRange.fromTime, toTime: flowRange.toTime, fromWarehouse: transferFromWarehouse, toWarehouse: transferToWarehouse },
     (draft) => {
       setTransferSearch(draft.search);
       setTransferStore(draft.store);
+      setTransferFromStore(draft.fromStore);
+      setTransferToStore(draft.toStore);
+      setTransferScope(draft.scope);
       setFlowRange({ from: draft.from, to: draft.to, fromTime: draft.fromTime, toTime: draft.toTime });
       setTransferFromWarehouse(draft.fromWarehouse);
       setTransferToWarehouse(draft.toWarehouse);
@@ -1054,7 +1065,32 @@ export default function InventoryPage() {
   })();
   const transfersInRange = data.transferTransactions || [];
   const transferKeyword = foldSearchText(transferSearch.trim());
-  const transferTransactions = transfersInRange.filter((transaction) => (
+  /**
+   * Tuyến thật của một phiếu điều chuyển (khách 23/12/2026). Phiếu qua chờ duyệt có hai chặng:
+   * "-DI" kho xuất → kho đi đường DD-<nhà hàng gửi>-<kho nhận>, và phiếu nhận kho đi đường → kho
+   * nhận. Cả hai quy về cùng một tuyến kho xuất gốc → kho nhận cuối.
+   */
+  const warehouseBranchOf = (code: string | null | undefined) => {
+    const key = (code || "").toUpperCase();
+    return (data.transferDestinations || []).find((warehouse) => warehouse.code.toUpperCase() === key)?.branch
+      || data.warehouses.find((warehouse) => warehouse.code.toUpperCase() === key)?.branch
+      || null;
+  };
+  const transferRoute = (row: Transaction) => {
+    const transitTo = (row.toWarehouseCode || "").toUpperCase().startsWith("DD-");
+    const transitFrom = (row.warehouseCode || "").toUpperCase().startsWith("DD-");
+    const toWarehouse = transitTo ? (row.toWarehouseCode || "").split("-").slice(2).join("-") : (row.toWarehouseCode || "");
+    const fromWarehouse = transitFrom ? (row.transferSourceWarehouseCode || row.warehouseCode) : row.warehouseCode;
+    const fromBranch = row.branchCode.toUpperCase();
+    const toBranch = ((transitTo ? warehouseBranchOf(toWarehouse) : null) || row.toBranchCode || row.branchCode).toUpperCase();
+    return { leg: transitTo ? "DISPATCH" as const : transitFrom ? "RECEIVE" as const : "DIRECT" as const, fromBranch, fromWarehouse, toBranch, toWarehouse, crossBranch: fromBranch !== toBranch };
+  };
+  const transferTransactions = transfersInRange.filter((transaction) => {
+    const route = transferRoute(transaction);
+    return (transferFromStore === "ALL" || route.fromBranch === transferFromStore.toUpperCase())
+      && (transferToStore === "ALL" || route.toBranch === transferToStore.toUpperCase())
+      && (transferScope === "ALL" || (transferScope === "CROSS") === route.crossBranch);
+  }).filter((transaction) => (
     (transferFromWarehouse === "ALL" || transaction.warehouseCode === transferFromWarehouse)
     && (transferToWarehouse === "ALL" || transaction.toWarehouseCode === transferToWarehouse)
     && (transferStore === "ALL"
@@ -1062,6 +1098,67 @@ export default function InventoryPage() {
       || (transaction.toBranchCode || transaction.branchCode).toUpperCase() === transferStore.toUpperCase())
     && transactionMatchesSearch(transaction, transferKeyword)
   ));
+  /**
+   * Xuất chi tiết điều chuyển (khách 23/12/2026): mỗi mặt hàng một dòng, theo đúng bộ lọc đang áp.
+   * Mỗi lần điều chuyển chỉ tính một lần: đã nhận → lấy phiếu nhận (ngày nhận); chưa nhận → lấy
+   * phiếu chuyển đi "-DI" và ghi trạng thái chờ duyệt.
+   */
+  const [transferExporting, setTransferExporting] = useState(false);
+  /** Nhà hàng chọn được ở Nhà hàng chuyển / nhận: lấy từ chính các phiếu (gồm nhà hàng ngoài phạm vi người xem). */
+  const transferStoreOptions = [...new Set([
+    ...transfersInRange.flatMap((row) => { const route = transferRoute(row); return [route.fromBranch, route.toBranch]; }),
+    ...visibleStoreOptions(user).map((option) => option.code.toUpperCase()),
+    ...[transferFromStore, transferToStore].filter((code) => code !== "ALL").map((code) => code.toUpperCase()),
+  ])].filter(Boolean).sort();
+  const exportTransferDetail = async () => {
+    const warehouseName = (code: string) => {
+      const found = (data.transferDestinations || []).find((warehouse) => warehouse.code === code) || warehouseOptions.find((warehouse) => warehouse.code === code);
+      return found?.name ? `${code} - ${found.name}` : code;
+    };
+    const rows: Array<Record<string, string | number | null>> = [];
+    let totalValue = 0;
+    const docs = [...transferTransactions].sort((a, b) => a.transactionDate.localeCompare(b.transactionDate) || a.code.localeCompare(b.code));
+    for (const row of docs) {
+      const route = transferRoute(row);
+      if (route.leg === "DISPATCH" && row.transferRequestStatus === "APPROVED") continue;
+      const status = route.leg !== "DISPATCH" ? "Đã nhận" : row.transferRequestStatus === "RETURNED" ? "Bị trả lại - chờ sửa" : "Chờ duyệt nhận";
+      for (const line of row.lines) {
+        totalValue += line.totalCost || 0;
+        rows.push({
+          "Ngày": new Date(row.transactionDate).toLocaleDateString("vi-VN"),
+          "Số phiếu": row.code.replace(/-DI\d*$/, ""),
+          "Trạng thái": status,
+          "Phạm vi": route.crossBranch ? "Liên nhà hàng" : "Nội bộ 1 nhà hàng",
+          "Nhà hàng chuyển": storeLabel(route.fromBranch),
+          "Kho xuất": warehouseName(route.fromWarehouse),
+          "Nhà hàng nhận": storeLabel(route.toBranch),
+          "Kho nhận": warehouseName(route.toWarehouse),
+          "Mã hàng": line.item.code,
+          "Tên hàng": line.item.name,
+          "Số lượng": line.quantity,
+          "ĐVT": line.item.unit,
+          "SL theo ĐVT phiếu": line.inputUnitCode && line.inputUnitCode !== line.item.unit ? `${qty(line.inputQuantity ?? line.quantity)} ${line.inputUnitCode}` : "",
+          "Đơn giá": Math.round(line.unitCost || 0),
+          "Trị giá": Math.round(line.totalCost || 0),
+          "Phải thu nội bộ": row.internalReceivableDebtCode || "",
+          "Phải trả nội bộ": row.internalPayableDebtCode || "",
+          "Ghi chú": [row.referenceCode, row.note].filter(Boolean).join(" · "),
+        });
+      }
+    }
+    if (rows.length === 0) {
+      notifySaved("Không có dòng nào để xuất theo bộ lọc hiện tại.");
+      return;
+    }
+    rows.push({ "Ngày": "TỔNG CỘNG", "Số phiếu": `${new Set(rows.map((row) => row["Số phiếu"])).size} phiếu`, "Trị giá": Math.round(totalValue) });
+    setTransferExporting(true);
+    try {
+      const store = (code: string) => (code === "ALL" ? "tat-ca" : code.toLowerCase());
+      await exportRowsToExcel(rows, { fileName: `dieu_chuyen_chi_tiet_${store(transferFromStore)}_den_${store(transferToStore)}`, sheetName: "Dieu chuyen chi tiet" });
+    } finally {
+      setTransferExporting(false);
+    }
+  };
   // Số ảnh của phiếu hủy đang hiện (tab Hủy hàng và phiếu hủy ở danh sách Xuất kho).
   // Điều chuyển đã bỏ chụp ảnh (khách 30/11/2026: vận hành không theo kịp).
   const photoTransactionIds = active === "waste" ? wasteTransactions.map((row) => row.id)
@@ -4048,6 +4145,25 @@ export default function InventoryPage() {
                   {visibleStoreOptions(user).map((option) => <option key={option.code} value={option.code}>{storeLabel(option.code)}</option>)}
                 </select>
               </Input>
+              <Input label="Nhà hàng chuyển">
+                <select className="control" value={transferFilter.draft.fromStore} onChange={(e) => transferFilter.update({ fromStore: e.target.value })}>
+                  <option value="ALL">Tất cả</option>
+                  {transferStoreOptions.map((code) => <option key={code} value={code}>{storeLabel(code)}</option>)}
+                </select>
+              </Input>
+              <Input label="Nhà hàng nhận">
+                <select className="control" value={transferFilter.draft.toStore} onChange={(e) => transferFilter.update({ toStore: e.target.value })}>
+                  <option value="ALL">Tất cả</option>
+                  {transferStoreOptions.map((code) => <option key={code} value={code}>{storeLabel(code)}</option>)}
+                </select>
+              </Input>
+              <Input label="Phạm vi">
+                <select className="control" value={transferFilter.draft.scope} onChange={(e) => transferFilter.update({ scope: e.target.value as "ALL" | "CROSS" | "INTERNAL" })}>
+                  <option value="ALL">Liên nhà hàng + nội bộ</option>
+                  <option value="CROSS">Chỉ liên nhà hàng</option>
+                  <option value="INTERNAL">Chỉ nội bộ 1 nhà hàng</option>
+                </select>
+              </Input>
               <Input label="Từ ngày chứng từ">
                 <DateWithTimeInput date={transferFilter.draft.from} time={transferFilter.draft.fromTime} onDate={(value) => transferFilter.update({ from: value })} onTime={(value) => transferFilter.update({ fromTime: value })} ariaLabel="Từ ngày chứng từ" />
               </Input>
@@ -4070,7 +4186,19 @@ export default function InventoryPage() {
                   ))}
                 </select>
               </Input>
-              <FilterApplyButton dirty={transferFilter.dirty} onApply={transferFilter.apply} />
+              <div className="col-span-full flex flex-wrap items-end gap-2">
+                <FilterApplyButton dirty={transferFilter.dirty} onApply={transferFilter.apply} />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={transferExporting || transferFilter.dirty}
+                  title={transferFilter.dirty ? "Bấm Lọc trước rồi mới xuất" : "Mỗi mặt hàng một dòng, theo bộ lọc đang áp; mỗi lần điều chuyển tính một lần"}
+                  onClick={() => void exportTransferDetail()}
+                >
+                  <span className="material-symbols-outlined text-lg">table_view</span>
+                  {transferExporting ? "Đang xuất…" : "Xuất chi tiết"}
+                </button>
+              </div>
             </div>
             <Table
               headers={[
