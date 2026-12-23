@@ -228,9 +228,18 @@ export async function executeExplosion(tx: TxClient, input: ExplosionRunInput) {
     where: { inventoryStatus: "PENDING", productCode: { not: null }, branchCode, deletedAt: null, saleDate: { gte: lastDay, lte: rangeEnd }, saleHour: null },
   });
   // Điều chuyển bán thành phẩm + kiểm dư bán thành phẩm đang chờ rã (khách chốt 28/09/2026).
+  /**
+   * Phiếu điều chuyển / huỷ / kiểm kê mang NGÀY GIỜ thật (khác dòng doanh thu chỉ có ngày lưu
+   * 00:00 UTC). Đầu khoảng phải là 00:00 GIỜ VIỆT NAM của ngày đầu — cùng múi với rangeEnd
+   * (setHours theo giờ máy chủ). Trước 23/12/2026 lấy thẳng dateFrom = 07:00 sáng giờ VN nên phiếu
+   * lập 00:00–06:59 không bao giờ vào lần rã một ngày (DCK-2026-0189-DI2 lúc 05:50 ngày 31/10
+   * kẹt "Chờ rã BTP" dù rã ngày 31/10 nhiều lần).
+   */
+  const sourceFrom = new Date(dateFrom);
+  sourceFrom.setHours(0, 0, 0, 0);
   const sources = await loadPendingExplosionSources(tx, {
     branchCode,
-    dateFrom,
+    dateFrom: sourceFrom,
     rangeEnd,
     ids: input.rowIds ? { transferIds: input.transferIds || [], stocktakeIds: input.stocktakeIds || [] } : undefined,
   });
