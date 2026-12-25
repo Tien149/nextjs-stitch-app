@@ -15,7 +15,9 @@ export type ApproveLineInput = {
   note?: string;
 };
 
-export function planApproveLines(open: Array<{ id: string; itemId: string; note: string | null }>, input: ApproveLineInput[]) {
+export function planApproveLines(open: Array<{ id: string; itemId: string; note: string | null }>, input: ApproveLineInput[], options: { requireAll?: boolean } = {}) {
+  // Màn duyệt gửi đủ mọi dòng nó thấy; thiếu dòng = có dòng vừa mở lại (đơn khác bị huỷ) mà người duyệt chưa thấy.
+  if (options.requireAll && open.some((line) => !input.some((row) => row.lineId === line.id))) throw new Error("Yêu cầu mua vừa được sửa, hãy tải lại.");
   const openById = new Map(open.map((line) => [line.id, line]));
   const swap: Array<{ lineId: string; itemId: string }> = [];
   const add: ApproveLineInput[] = [];

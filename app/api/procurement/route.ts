@@ -1328,7 +1328,7 @@ export async function PATCH(request: Request) {
       });
       let plan: ReturnType<typeof planApproveLines>;
       try {
-        plan = planApproveLines(openLines, rows);
+        plan = planApproveLines(openLines, rows, { requireAll: Boolean(body.expectedUpdatedAt) });
       } catch (planError) {
         businessError(planError instanceof Error ? planError.message : "Danh sách mặt hàng không hợp lệ");
       }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PartnerPicker, type CreatedPartner } from "@/components/PartnerPicker";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { QuantityInput } from "@/components/QuantityInput";
@@ -70,6 +70,7 @@ export function ApproveRequestDialog({
   const [error, setError] = useState("");
   // Mặc định = đúng số & ĐVT người đặt; thu mua sửa thì PR và PO đi theo số mới.
   /** Dòng đang duyệt: dòng PR (có thể đã đổi mặt hàng) + dòng thu mua thêm (id bắt đầu bằng "new-"). */
+  const addedCount = useRef(0);
   const [rows, setRows] = useState<ApproveLine[]>(request.lines);
   const [notes, setNotes] = useState<Record<string, string>>(() => Object.fromEntries(request.lines.map((line) => [line.id, line.note || ""])));
   const [edits, setEdits] = useState<Record<string, LineEdit>>(() => Object.fromEntries(request.lines.map((line) => [
@@ -203,7 +204,8 @@ export function ApproveRequestDialog({
   };
   const addLine = (itemId: string) => {
     if (!itemId) return;
-    setLineItem(`new-${itemId}-${rows.length}`, itemId);
+    addedCount.current += 1;
+    setLineItem(`new-${addedCount.current}`, itemId);
   };
   const usedItems = new Set(rows.map((line) => line.itemId));
   /** Mặt hàng chọn được: chưa có trên phiếu, và mặt hàng bắt buộc hình thì dòng phải có hình sẵn. */

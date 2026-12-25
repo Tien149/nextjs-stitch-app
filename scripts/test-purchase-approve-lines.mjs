@@ -49,3 +49,8 @@ test("phiếu cũ vốn có hai dòng cùng mặt hàng vẫn duyệt được",
 test("dòng không còn mở (người khác vừa duyệt / sửa) thì báo tải lại", () => {
   assert.throws(() => planApproveLines(open, [{ lineId: "zzz" }]), /vừa được sửa, hãy tải lại/);
 });
+
+test("màn duyệt chưa thấy dòng vừa mở lại thì bắt tải lại, không tự đặt dòng đó", () => {
+  assert.throws(() => planApproveLines(open, [{ lineId: "l1" }], { requireAll: true }), /vừa được sửa, hãy tải lại/);
+  assert.equal(planApproveLines(open, [{ lineId: "l1" }, { lineId: "l2" }], { requireAll: true }).keep.length, 2);
+});
