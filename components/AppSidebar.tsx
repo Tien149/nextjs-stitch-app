@@ -180,27 +180,22 @@ export function AppSidebar({ onNavigate, inDrawer = false }: { onNavigate?: () =
             </div>
           );
         })}
-        {/* HRM là ứng dụng riêng ở /hr: đi qua /api/hrm-sso để đăng nhập luôn bằng tài khoản kế toán.
-            Dùng <a> (điều hướng toàn trang), không dùng Link vì đích là route API chuyển hướng. */}
-        {session && process.env.NEXT_PUBLIC_HRM_MENU === "1" && (
-          <div className="pt-1">
-            <p className="px-6 pt-2.5 pb-1 flex items-center text-xs font-bold uppercase tracking-wide text-white/90">
-              <span className="material-symbols-outlined mr-3 text-[20px] text-blue-300/80">link</span>
-              Link các phần mềm khác
-            </p>
-            <a
-              href="/api/hrm-sso"
-              onClick={() => onNavigate?.()}
-              className="w-full flex items-center pl-9 pr-4 py-2 text-left transition-all text-white/70 hover:bg-[#1e293b] hover:text-white"
-            >
-              <span className="material-symbols-outlined mr-3 text-[18px]">badge</span>
-              <span className="text-sm font-medium flex-1">Nhân sự (HRM)</span>
-              <span className="material-symbols-outlined text-[16px] text-white/40">open_in_new</span>
-            </a>
-          </div>
-        )}
       </nav>
       <div className="shrink-0 pt-4 border-t border-slate-800 space-y-1 bg-[#0f172a]">
+        {/* HRM là ứng dụng riêng ở /hr: đi qua /api/hrm-sso để đăng nhập luôn bằng tài khoản kế toán.
+            Dùng <a> (điều hướng toàn trang), không dùng Link vì đích là route API chuyển hướng.
+            Nằm ở chân menu cố định (khách 25/12/2026) để khỏi cuộn hết menu mới thấy. */}
+        {session && process.env.NEXT_PUBLIC_HRM_MENU === "1" && (
+          <a
+            href="/api/hrm-sso"
+            onClick={() => onNavigate?.()}
+            className="w-full flex items-center px-6 py-2 text-left transition-all text-white/70 hover:bg-[#1e293b] hover:text-white"
+          >
+            <span className="material-symbols-outlined mr-3 text-[20px]">badge</span>
+            <span className="text-sm font-medium flex-1">Nhân sự (HRM)</span>
+            <span className="material-symbols-outlined text-[16px] text-white/40">open_in_new</span>
+          </a>
+        )}
         <button
           type="button"
           className="w-full flex items-center px-6 py-2 text-white/70 hover:bg-[#1e293b] hover:text-white transition-all text-left"
