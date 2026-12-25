@@ -1,3 +1,4 @@
+import { controlFields } from "@/lib/department-control";
 import { NextResponse } from "next/server";
 import { getRequestSession, requireMenuAction } from "@/lib/api-auth";
 import { assertBranchAccess, getAllowedBranches } from "@/lib/accounting";
@@ -686,6 +687,7 @@ export async function POST(request: Request) {
      * nào cả — bảng Công nợ lại cộng mọi chứng từ có mã đối tác nên số phải trả phình lên ảo.
      */
     const skipDebtTracking = type === "PARTNER" && body.skipDebtTracking === true;
+    const control = type === "PNL_ITEM" ? controlFields(body.controlGroup, body.controlDepartment) : { controlGroup: null, controlDepartment: null };
 
     if (!type || !code || !name) {
       return NextResponse.json({ error: "Loại danh mục, mã và tên là bắt buộc" }, { status: 400 });
@@ -732,6 +734,7 @@ export async function POST(request: Request) {
         matchKeywords,
         skipInventory,
         skipDebtTracking,
+        ...control,
         note: cleanText(body.note) || null,
         status: cleanText(body.status) || "ACTIVE",
       },
@@ -791,6 +794,8 @@ export async function PATCH(request: Request) {
       ? (body.skipInventory !== undefined ? body.skipInventory === true : current.skipInventory)
       : false;
     // Đổi danh mục sang loại khác thì cờ công nợ hết nghĩa, bỏ luôn cho khỏi mồ côi.
+    // Nhóm kiểm soát + bộ phận quản trị của hạng mục P&L (khách 25/12/2026), xem lib/department-control.
+    const control = current.type === "PNL_ITEM" && body.controlGroup !== undefined ? controlFields(body.controlGroup, body.controlDepartment) : {};
     const skipDebtTracking = current.type === "PARTNER"
       ? (body.skipDebtTracking !== undefined ? body.skipDebtTracking === true : current.skipDebtTracking)
       : false;
@@ -859,6 +864,7 @@ export async function PATCH(request: Request) {
         matchKeywords,
         skipInventory,
         skipDebtTracking,
+        ...control,
         ...(body.note !== undefined ? { note: cleanText(body.note) || null } : {}),
         ...(body.status !== undefined ? { status: cleanText(body.status) || "ACTIVE" } : {}),
       },

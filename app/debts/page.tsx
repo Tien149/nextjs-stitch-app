@@ -1,5 +1,6 @@
 "use client";
 
+import DepartmentSelect from "@/components/DepartmentSelect";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatPeriodCount } from "@/lib/period-count";
@@ -67,6 +68,7 @@ type LedgerRow = {
   runningBalance?: number;
   /** Hạng mục P&L của khoản phải trả; phải thu dùng `pnlGroupCode`. */
   pnlItemCode?: string | null;
+  departmentCode?: string | null;
   pnlGroupCode?: string | null;
   /** Khoản phải trả khai tay có phân bổ theo kỳ (lịch PB-<mã>). */
   allocationMonths?: number | null;
@@ -132,6 +134,7 @@ const emptyDebtForm = {
   vatAmount: "",
   /** Giữ riêng hai tầng như popup Thêm công nợ: phải trả sửa hạng mục, phải thu sửa nhóm hạng mục. */
   pnlItemCode: "",
+  departmentCode: "",
   pnlGroupCode: "",
   /** Rỗng = ghi chi phí ngay; từ 2 trở lên = chia đều theo lịch phân bổ. */
   allocationMonths: "",
@@ -211,8 +214,8 @@ function AllocationFields({ months, startPeriod, amount, defaultPeriod, onChange
  * tự tính (`vatAmount` rỗng = tự tính, gõ = sửa tay theo hoá đơn) và số sau thuế khoá theo; không
  * khai trước thuế thì gõ thẳng số sau thuế vào `amount` như cũ.
  */
-type CreateLine = { key: number; pnlItemCode: string; pnlGroupCode: string; amount: string; note: string; amountBeforeTax: string; vatRate: string; vatAmount: string };
-const emptyCreateLine = (key: number): CreateLine => ({ key, pnlItemCode: "", pnlGroupCode: "", amount: "", note: "", amountBeforeTax: "", vatRate: "KKKNT", vatAmount: "" });
+type CreateLine = { key: number; pnlItemCode: string; departmentCode: string; pnlGroupCode: string; amount: string; note: string; amountBeforeTax: string; vatRate: string; vatAmount: string };
+const emptyCreateLine = (key: number): CreateLine => ({ key, pnlItemCode: "", departmentCode: "", pnlGroupCode: "", amount: "", note: "", amountBeforeTax: "", vatRate: "KKKNT", vatAmount: "" });
 /** Số sau thuế / tiền thuế của dòng đang gõ — cùng công thức máy chủ dùng khi lưu (lib/debt-vat). */
 const createLineTax = (line: CreateLine) => {
   const tax = resolveDebtLineTax({ amount: line.amount, amountBeforeTax: line.amountBeforeTax, vatRate: line.vatRate, vatAmount: line.vatAmount });
@@ -455,7 +458,7 @@ export default function DebtsPage() {
           allocationMonths: createIsReceivable || createIsAdvance || createIsDistribution ? "" : createForm.allocationMonths,
           dueDate: createIsAdvance ? "" : createForm.dueDate,
           lines: createLines.map((line) => ({
-            pnlItemCode: line.pnlItemCode, pnlGroupCode: line.pnlGroupCode, note: line.note,
+            pnlItemCode: line.pnlItemCode, departmentCode: line.departmentCode, pnlGroupCode: line.pnlGroupCode, note: line.note,
             amount: String(createLineTax(line).amount),
             amountBeforeTax: line.amountBeforeTax, vatRate: line.vatRate, vatAmount: line.vatAmount,
           })),
@@ -589,6 +592,7 @@ export default function DebtsPage() {
       vatRate: row.amountBeforeTax ? vatRateLabel(row.vatRate) : "KKKNT",
       vatAmount: row.amountBeforeTax && row.vatAmount !== null && row.vatAmount !== undefined ? String(Math.round(row.vatAmount)) : "",
       pnlItemCode: row.pnlItemCode || "",
+      departmentCode: row.departmentCode || "",
       pnlGroupCode: row.pnlGroupCode || "",
       allocationMonths: (row.allocationMonths || 0) > 1 ? String(row.allocationMonths) : "",
       allocationStartPeriod: (row.allocationMonths || 0) > 1 ? row.allocationStartPeriod || "" : "",
@@ -620,6 +624,7 @@ export default function DebtsPage() {
           vatRate: debtForm.vatRate,
           vatAmount: debtForm.vatAmount,
           pnlItemCode: debtForm.pnlItemCode,
+          departmentCode: debtForm.departmentCode,
           pnlGroupCode: debtForm.pnlGroupCode,
           // Chỉ khoản khai tay mới sửa phân bổ ở đây; khoản import giữ lịch sinh lúc nhập file.
           ...(editCanAllocate ? { allocationMonths: debtForm.allocationMonths, allocationStartPeriod: debtForm.allocationStartPeriod } : {}),
@@ -1436,7 +1441,7 @@ export default function DebtsPage() {
                 <SearchableSelect
                   className="mt-1"
                   value={editIsReceivable ? debtForm.pnlGroupCode : debtForm.pnlItemCode}
-                  onChange={(code) => setDebtForm((value) => (editIsReceivable ? { ...value, pnlGroupCode: code } : { ...value, pnlItemCode: code }))}
+                  onChange={(code) => setDebtForm((value) => (editIsReceivable ? { ...value, pnlGroupCode: code } : { ...value, pnlItemCode: code, departmentCode: "" }))}
                   placeholder="-- Chưa phân loại P&L --"
                   options={editPnlOptions}
                 />
@@ -1445,6 +1450,17 @@ export default function DebtsPage() {
                     ? "Khoản thu về chỉ khai tới nhóm hạng mục trên P&L."
                     : "Hạng mục quyết định khoản chi phí này nằm ở dòng nào trên P&L."}
                 </p>
+                {!editIsReceivable && (
+                  <label className="mt-3 block">
+                    Bộ phận *
+                    <DepartmentSelect
+                      value={debtForm.departmentCode}
+                      pnlItemCode={debtForm.pnlItemCode}
+                      items={pnlItems}
+                      onChange={(departmentCode) => setDebtForm((value) => ({ ...value, departmentCode }))}
+                    />
+                  </label>
+                )}
               </div>
               )}
 
@@ -1534,7 +1550,7 @@ export default function DebtsPage() {
                     // Đổi loại công nợ là đổi tầng phân loại: xoá mã đã chọn của tầng cũ, nếu
                     // không thì phiếu phải thu vẫn mang mã hạng mục chi phí vừa chọn.
                     setCreateForm((value) => ({ ...value, debtType: event.target.value }));
-                    setCreateLines((current) => current.map((line) => ({ ...line, pnlItemCode: "", pnlGroupCode: "" })));
+                    setCreateLines((current) => current.map((line) => ({ ...line, pnlItemCode: "", departmentCode: "", pnlGroupCode: "" })));
                   }}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
                 >
@@ -1675,9 +1691,10 @@ export default function DebtsPage() {
                                 ]}
                               />
                             ) : (
+                              <>
                               <SearchableSelect
                                 value={line.pnlItemCode}
-                                onChange={(pnlItemCode) => updateCreateLine(line.key, { pnlItemCode })}
+                                onChange={(pnlItemCode) => updateCreateLine(line.key, { pnlItemCode, departmentCode: "" })}
                                 placeholder="-- Chưa phân loại P&L --"
                                 options={[
                                   { value: "", label: "-- Chưa phân loại P&L --" },
@@ -1686,6 +1703,16 @@ export default function DebtsPage() {
                                     .map((item) => ({ value: item.code, label: `${item.code} - ${item.name}` })),
                                 ]}
                               />
+                              {line.pnlItemCode && (
+                                <DepartmentSelect
+                                  value={line.departmentCode}
+                                  pnlItemCode={line.pnlItemCode}
+                                  items={pnlItems}
+                                  onChange={(departmentCode) => updateCreateLine(line.key, { departmentCode })}
+                                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 outline-none focus:border-blue-500"
+                                />
+                              )}
+                              </>
                             )}
                           </td>
                           <td className="px-2 py-2">

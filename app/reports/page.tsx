@@ -32,6 +32,13 @@ import type { RevenueAreaReport } from "@/lib/revenue-area-server";
 import type { SalesAnalysisData } from "@/lib/sales-analysis-server";
 import DailyPnlTab from "@/components/reports/DailyPnlTab";
 import LegacyBooksTab from "@/components/reports/LegacyBooksTab";
+import LegacyEntriesTab from "@/components/reports/LegacyEntriesTab";
+import CashPlanTab from "@/components/reports/CashPlanTab";
+import DepartmentPnlTab from "@/components/reports/DepartmentPnlTab";
+import DepartmentBudgetTab from "@/components/reports/DepartmentBudgetTab";
+import DepartmentSetupTab from "@/components/reports/DepartmentSetupTab";
+import type { CashPlanReport } from "@/lib/cash-plan-server";
+import type { DepartmentBudgetReport, DepartmentPnlReport, DepartmentSetup } from "@/lib/department-pnl-server";
 import type { DailyPnlData } from "@/lib/daily-pnl-server";
 import { statValueTextClass } from "@/components/reports/report-ui";
 import { isRevenueGroupCategory } from "@/lib/voucher-rules";
@@ -73,7 +80,6 @@ type PnlStatementLine = {
 };
 type PnlData = { total: Pnl; statement: PnlStatementLine[]; byBranch: PnlCut[]; byDepartment: PnlCut[]; byPnlItem: PnlItemBreakdown[] };
 type YoyData = { previousPeriod: string; rows: Array<{ metric: string; currentValue: number; previousValue: number; variance: number; varianceRate: number | null }> };
-type CashflowData = { scenario: string; startingCash: number; schedule: Array<{ period: string; inflow: number; outflow: number; closingCash: number; risk: boolean }> };
 type OperationGroup = { departmentCode: string; departmentName: string; count: number; amount: number; statusCounts: Record<string, number>; overdue?: number };
 type OperationDetail = { id: string; code: string; date: string; branchCode: string; departmentCode: string; departmentName: string; status: string; amount: number; owner: string; note: string; overdue?: boolean };
 type OperationKey = "purchaseRequests" | "purchaseOrders" | "receipts" | "workItems" | "assets";
@@ -265,7 +271,7 @@ type RevenueLedgerData = {
 type ActivityLog = { id: string; time: string; module: string; action: string; actor: string; branchCode: string; code: string; note: string };
 type AccountingPeriodStatus = { period: string; branchCode: string; status: string; closedBy: string | null; closedAt: string | null; reopenedBy: string | null; reopenedAt: string | null; reason: string | null };
 type ActivityData = { accountingPeriod: AccountingPeriodStatus; periods: AccountingPeriodStatus[]; logs: ActivityLog[] };
-type ReportData = RevenueAreaReport | DashboardData | PnlData | YoyData | CashflowData | BalanceData | OperationsData | BudgetData | DailyCashData | ActivityData | CashSourceData | RevenueSettlementData | RevenueLedgerData | SalesAnalysisData | DailyPnlData;
+type ReportData = RevenueAreaReport | DashboardData | PnlData | YoyData | CashPlanReport | DepartmentPnlReport | DepartmentBudgetReport | DepartmentSetup | BalanceData | OperationsData | BudgetData | DailyCashData | ActivityData | CashSourceData | RevenueSettlementData | RevenueLedgerData | SalesAnalysisData | DailyPnlData;
 type CashDepositDenomination = { denomination: number; quantity: string };
 type CashDepositForm = { depositTargetType: "PKT" | "CO"; fromMoneySourceCode: string; toMoneySourceCode: string; denominations: CashDepositDenomination[] };
 
@@ -342,7 +348,6 @@ export default function ReportsPage() {
   const [manualRevenueOpen, setManualRevenueOpen] = useState(false);
   const [manualRevenueSubmitting, setManualRevenueSubmitting] = useState(false);
   const [manualRevenueForm, setManualRevenueForm] = useState<ManualRevenueForm>(emptyManualRevenueForm);
-  const [forecast, setForecast] = useState({ period: new Date().toISOString().slice(0, 7), branchCode: "HCM", scenario: "BASE", assumptionType: "INFLOW", amount: "100000000", note: "Kế hoạch dòng tiền" });
   const [reopenReason, setReopenReason] = useState("Bổ sung hoặc điều chỉnh dữ liệu kỳ trước");
 
   // Vai trò được gán riêng một tab (ví dụ thu ngân chỉ có "Thu chi ngày") thì chỉ thấy tab đó.
@@ -404,7 +409,7 @@ export default function ReportsPage() {
   const loadData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     setLoadError("");
-    if ((active === "revenue-ledger" && !ledgerArmed) || active === "legacy-books") {
+    if ((active === "revenue-ledger" && !ledgerArmed) || active === "legacy-books" || active === "legacy-entries") {
       setTabLoading(false);
       return;
     }
@@ -518,14 +523,6 @@ export default function ReportsPage() {
     }, 0);
   };
 
-  const saveForecast = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const response = await fetch("/api/reports", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "UPSERT_FORECAST", ...forecast }) });
-    const payload = await response.json();
-    setMessage(response.ok ? "Đã lưu giả định dự báo." : payload.error || "Không lưu được giả định");
-    if (response.ok) await loadData();
-  };
-
   const updatePeriodStatus = async (action: "CLOSE_PERIOD" | "REOPEN_PERIOD") => {
     const response = await fetch("/api/finance-operations", {
       method: "POST",
@@ -540,7 +537,11 @@ export default function ReportsPage() {
   const dashboard = active === "dashboard" && data && typeof data === "object" && "pnl" in data && data.pnl ? (data as DashboardData) : null;
   const pnl = active === "pnl" && data && typeof data === "object" && "total" in data && data.total ? (data as PnlData) : null;
   const yoy = active === "yoy" && data && typeof data === "object" && "rows" in data && Array.isArray(data.rows) ? (data as YoyData) : null;
-  const cashflow = active === "cashflow" && data && typeof data === "object" && "forecast" in data ? (data as CashflowData) : null;
+  const reportOf = (kind: string) => (data && typeof data === "object" && "kind" in data && (data as { kind: unknown }).kind === kind ? data : null);
+  const cashPlan = active === "cashflow" ? (reportOf("cash-plan") as CashPlanReport | null) : null;
+  const departmentPnl = active === "department-pnl" ? (reportOf("department-pnl") as DepartmentPnlReport | null) : null;
+  const departmentBudget = active === "department-budget" ? (reportOf("department-budget") as DepartmentBudgetReport | null) : null;
+  const departmentSetup = active === "department-setup" ? (reportOf("department-setup") as DepartmentSetup | null) : null;
   const balance = active === "balance" && data && typeof data === "object" && "rows" in data ? (data as BalanceData) : null;
   const operations = active === "operations" && data && typeof data === "object" && "details" in data ? (data as OperationsData) : null;
   const budget = active === "budget" && data && typeof data === "object" && "rows" in data ? (data as BudgetData) : null;
@@ -868,7 +869,7 @@ export default function ReportsPage() {
     <ModuleFrame title="Báo cáo & BI" subtitle="GĐ4 - Dashboard, báo cáo vận hành, ngân sách, kỳ kế toán và nhật ký" role={user?.role} contentClassName="max-w-[1680px]">
       <StickyFilterBar>
       {/* Sổ sách kế toán trước 08/2026 là kho file, không theo kỳ/cửa hàng của báo cáo — bộ lọc riêng nằm trong tab. */}
-      {active !== "legacy-books" && (<>
+      {active !== "legacy-books" && active !== "legacy-entries" && (<>
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Kỳ báo cáo">
           <MonthInput className="mt-1.5 w-40" value={filterDraft.period} onChange={(value) => updateFilters({ period: value })} ariaLabel="Kỳ báo cáo" />
@@ -2009,58 +2010,13 @@ export default function ReportsPage() {
         </div>
       )}
 
-      {!tabLoading && cashflow && (
-        <div className="grid xl:grid-cols-[360px_1fr] gap-5">
-          {canConfigure && (
-            <form onSubmit={saveForecast} className="bg-white border border-slate-200 rounded-lg p-5 space-y-4 h-fit">
-              <h2 className="font-bold">Giả định dòng tiền</h2>
-              <Field label="Kỳ dự kiến">
-                <MonthInput className="mt-1.5 w-full" value={forecast.period} onChange={(period) => setForecast({ ...forecast, period })} ariaLabel="Kỳ dự kiến" />
-              </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Cửa hàng">
-                  <select className="control" value={forecast.branchCode} onChange={(event) => setForecast({ ...forecast, branchCode: event.target.value })}>
-                    {visibleStoreOptions(user).map((option) => <option key={option.code} value={option.code}>{storeLabel(option.code)}</option>)}
-                  </select>
-                </Field>
-                <Field label="Kịch bản">
-                  <select className="control" value={forecast.scenario} onChange={(event) => setForecast({ ...forecast, scenario: event.target.value })}>
-                    <option value="BASE">Cơ sở</option>
-                    <option value="UPSIDE">Tích cực</option>
-                    <option value="DOWNSIDE">Thận trọng</option>
-                  </select>
-                </Field>
-              </div>
-              <Field label="Loại">
-                <select className="control" value={forecast.assumptionType} onChange={(event) => setForecast({ ...forecast, assumptionType: event.target.value })}>
-                  <option value="INFLOW">Dòng tiền vào</option>
-                  <option value="OUTFLOW">Dòng tiền ra</option>
-                </select>
-              </Field>
-              <Field label="Số tiền">
-                <input type="number" className="control" value={forecast.amount} onChange={(event) => setForecast({ ...forecast, amount: event.target.value })} />
-              </Field>
-              <Field label="Ghi chú">
-                <textarea className="control h-20 resize-none" value={forecast.note} onChange={(event) => setForecast({ ...forecast, note: event.target.value })} />
-              </Field>
-              <button className="primary-button w-full">Lưu giả định</button>
-            </form>
-          )}
-          <section className="table-panel">
-            <PanelHeader title={`Dự báo 3 tháng - ${cashflow.scenario}`} subtitle={`Số dư bắt đầu: ${money(cashflow.startingCash)} đ`} />
-            <Table headers={["Kỳ", "Dòng tiền vào", "Dòng tiền ra", "Số dư dự kiến", "Cảnh báo"]}>
-              {(cashflow.schedule || []).map((row) => (
-                <tr key={row.period} className="border-t border-slate-100">
-                  <Cell><b>{row.period}</b></Cell>
-                  <Cell right>{money(row.inflow)} đ</Cell>
-                  <Cell right>{money(row.outflow)} đ</Cell>
-                  <Cell right><b>{money(row.closingCash)} đ</b></Cell>
-                  <Cell center><span className={`status ${row.risk ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>{row.risk ? "Cảnh báo âm" : "An toàn"}</span></Cell>
-                </tr>
-              ))}
-            </Table>
-          </section>
-        </div>
+      {!tabLoading && cashPlan && <CashPlanTab key={`${cashPlan.period}|${cashPlan.branchCode}|${cashPlan.scenario}`} data={cashPlan} canConfigure={canConfigure} onSaved={loadData} />}
+      {!tabLoading && departmentPnl && <DepartmentPnlTab data={departmentPnl} />}
+      {!tabLoading && departmentBudget && <DepartmentBudgetTab data={departmentBudget} />}
+      {!tabLoading && departmentSetup && <DepartmentSetupTab key={`${departmentSetup.period}|${departmentSetup.branchCode}`} data={departmentSetup} canConfigure={canConfigure} canEditItems={user ? canPerformMenuAction(user, "/settings", "config") : false} onSaved={loadData} />}
+
+      {active === "legacy-entries" && (
+        <LegacyEntriesTab user={user} canCreate={user ? canPerformMenuAction(user, href, "create") : false} canDelete={user ? canPerformMenuAction(user, href, "delete") : false} />
       )}
 
       {active === "legacy-books" && (

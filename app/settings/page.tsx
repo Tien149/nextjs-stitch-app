@@ -1,5 +1,6 @@
 "use client";
 
+import { controlOfItem, controlText } from "@/lib/department-control";
 import { useEffect, useMemo, useState } from "react";
 import { isRetailCustomerCode, skipsDebtTracking } from "@/lib/retail-customer";
 import { useRouter } from "next/navigation";
@@ -34,6 +35,8 @@ type MasterDataItem = {
   matchKeywords: string | null;
   skipInventory: boolean;
   skipDebtTracking: boolean;
+  controlDepartment?: string | null;
+  controlGroup?: string | null;
   status: string;
   note: string | null;
   createdAt: string;
@@ -62,6 +65,8 @@ type MasterDataForm = {
   matchKeywords: string;
   skipInventory: boolean;
   skipDebtTracking: boolean;
+  /** "" = tự nhận; "KIT" / "BAR" / "FOH" = nhóm A của bộ phận đó; "B" / "C". */
+  control: string;
   note: string;
   status: string;
 };
@@ -121,6 +126,7 @@ const emptyForm: MasterDataForm = {
   matchKeywords: "",
   skipInventory: false,
   skipDebtTracking: false,
+  control: "",
   note: "",
   status: "ACTIVE",
 };
@@ -625,6 +631,7 @@ export default function SettingsPage() {
       matchKeywords: item.matchKeywords || "",
       skipInventory: item.skipInventory === true,
       skipDebtTracking: item.skipDebtTracking === true,
+      control: item.controlGroup === "A" ? item.controlDepartment || "" : item.controlGroup || "",
       note: item.note || "",
       status: item.status,
     });
@@ -772,7 +779,10 @@ export default function SettingsPage() {
       const response = await fetch("/api/master-data", {
         method: form.id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          ...(form.type === "PNL_ITEM" ? { controlGroup: ["KIT", "BAR", "FOH"].includes(form.control) ? "A" : form.control, controlDepartment: form.control } : {}),
+        }),
       });
       const payload = await response.json();
       if (!response.ok) {
@@ -1324,6 +1334,12 @@ export default function SettingsPage() {
                               <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-slate-600">
                                 <span className="material-symbols-outlined text-[13px] text-slate-300">warehouse</span>
                                 Nhóm kho: {item.subGroup}
+                              </p>
+                            )}
+                            {item.type === "PNL_ITEM" && ["OPEX", "COGS", "CAPEX"].includes((item.group || "").toUpperCase()) && (
+                              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                                <span className="material-symbols-outlined text-[13px] text-slate-300">groups</span>
+                                Bộ phận: {controlText(controlOfItem(item))}{controlOfItem(item).source === "auto" ? " (tự nhận)" : ""}
                               </p>
                             )}
                             {item.type === "PARTNER" && (
@@ -2066,6 +2082,27 @@ export default function SettingsPage() {
                     {activeType === "DEPARTMENT"
                       ? "Đúng 3 ký tự. Để trống sẽ dùng mã phòng ban nếu mã đó có đúng 3 ký tự."
                       : "Đúng 4 ký tự. Để trống sẽ dùng mặc định CCDC hoặc TSCD theo phân loại nhóm."}
+                  </span>
+                </label>
+              )}
+
+              {activeType === "PNL_ITEM" && ["OPEX", "COGS", "CAPEX"].includes((form.group || "").toUpperCase()) && (
+                <label className="text-xs font-bold text-slate-700 block">
+                  Bộ phận chịu chi phí
+                  <select
+                    value={form.control}
+                    onChange={(event) => setForm((value) => ({ ...value, control: event.target.value }))}
+                    className="mt-1.5 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition"
+                  >
+                    <option value="">Tự nhận theo tên: {controlText(controlOfItem({ code: form.code, name: form.name }))}</option>
+                    <option value="KIT">A. Trực tiếp của Bếp</option>
+                    <option value="BAR">A. Trực tiếp của Bar</option>
+                    <option value="FOH">A. Trực tiếp của FOH</option>
+                    <option value="B">B. Dùng chung, chia theo tỷ lệ</option>
+                    <option value="C">C. Chung cả nhà hàng, không chia</option>
+                  </select>
+                  <span className="mt-1 block text-[11px] font-medium text-slate-500">
+                    Phiếu chi, công nợ chọn hạng mục này sẽ tự có bộ phận đó, và báo cáo Lãi lỗ theo bộ phận xếp theo ô này.
                   </span>
                 </label>
               )}

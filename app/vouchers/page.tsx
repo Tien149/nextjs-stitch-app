@@ -1,5 +1,7 @@
 "use client";
 
+import DepartmentSelect from "@/components/DepartmentSelect";
+import { controlLabel, controlOfItem } from "@/lib/department-control";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPeriodCount } from "@/lib/period-count";
 import { useRouter } from "next/navigation";
@@ -44,6 +46,7 @@ type Voucher = {
   moneySourceCode: string;
   categoryCode: string | null;
   pnlItemCode: string | null;
+  departmentCode?: string | null;
   amount: number;
   description: string;
   status: string;
@@ -114,6 +117,8 @@ type BulkActionDialogState = {
 
 type MasterDataOption = {
   id: string;
+  controlDepartment?: string | null;
+  controlGroup?: string | null;
   type: string;
   code: string;
   name: string;
@@ -157,6 +162,7 @@ const emptyForm = {
   moneySourceCode: "CASH_HCM",
   categoryCode: "",
   pnlItemCode: "",
+  departmentCode: "",
   // Không đặt sẵn số tiền: giá trị mẫu bị bỏ quên sẽ tạo ra phiếu thu/chi sai số tiền
   // mà mọi lớp kiểm tra đều cho qua, vì nó vẫn là một số hợp lệ.
   amount: "",
@@ -320,6 +326,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
           "Nguồn tiền": voucher.moneySourceCode,
           "Khoản mục thu/chi": voucher.categoryCode || "",
           "Hạng mục P&L": voucher.pnlItemCode || "",
+          "Bộ phận": voucherDepartment(voucher),
           "Số tiền": voucher.amount,
           "Diễn giải": voucher.description,
           "Ca": voucher.shift || "",
@@ -831,10 +838,19 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
       moneySourceCode: voucher.moneySourceCode,
       categoryCode: voucher.categoryCode || "",
       pnlItemCode: voucher.pnlItemCode || "",
+      departmentCode: voucher.departmentCode || "",
       amount: String(voucher.amount),
       description: voucher.description,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  /** Bộ phận chịu khoản chi: ghi trên phiếu, không có thì theo hạng mục P&L. */
+  const voucherDepartment = (voucher: Voucher) => {
+    if (voucher.voucherType !== "PAYMENT" || !voucher.pnlItemCode) return "";
+    if (voucher.departmentCode) return controlLabel(voucher.departmentCode);
+    const item = pnlItems.find((row) => row.code === voucher.pnlItemCode);
+    return item ? controlLabel(controlOfItem(item).department) : "";
   };
 
   const saveVoucher = async (reason = "") => {
@@ -1228,6 +1244,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                         voucherType,
                         categoryCode: "",
                         pnlItemCode: "",
+                        departmentCode: "",
                         depositAction: voucherType === "RECEIPT" ? value.depositAction : "",
                         depositCode: voucherType === "RECEIPT" ? value.depositCode : "",
                         debtAction: voucherType === "PAYMENT" ? value.debtAction : "",
@@ -1712,7 +1729,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                   <SearchableSelect
                     className="mt-1"
                     value={form.pnlItemCode}
-                    onChange={(pnlItemCode) => setForm((value) => ({ ...value, pnlItemCode }))}
+                    onChange={(pnlItemCode) => setForm((value) => ({ ...value, pnlItemCode, departmentCode: "" }))}
                     placeholder="-- Chưa phân loại P&L --"
                     options={[
                       { value: "", label: "-- Chưa phân loại P&L --" },
@@ -1739,6 +1756,20 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                         ? "Khoản thu ngoài bán hàng (lãi ngân hàng, thanh lý tài sản, bồi thường): chọn hạng mục để tách dòng \"Thu nhập khác\" trên P&L. Để trống vẫn vào Thu nhập khác nhưng gom một cục."
                         : "Dùng để phân loại chi tiết trên báo cáo P&L; không thay thế khoản mục thu/chi của báo cáo dòng tiền."}
                   </span>
+                  {form.voucherType === "PAYMENT" && (
+                    <label className="mt-3 block">
+                      Bộ phận *
+                      <DepartmentSelect
+                        value={form.departmentCode}
+                        pnlItemCode={form.pnlItemCode}
+                        items={pnlItems}
+                        onChange={(departmentCode) => setForm((value) => ({ ...value, departmentCode }))}
+                      />
+                      <span className="mt-1 block text-[11px] font-medium text-slate-500">
+                        Tự có theo hạng mục; chỉ đổi khi khoản này là của bộ phận khác.
+                      </span>
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -2127,7 +2158,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                         <p className="mt-0.5 text-xs leading-4 text-slate-500">{categoryName(voucher.categoryCode)}</p>
                         {voucher.pnlItemCode && (
                           <p className="mt-1 text-[11px] font-medium text-indigo-600">
-                            P&amp;L: {pnlItemName(voucher.pnlItemCode)}
+                            P&amp;L: {pnlItemName(voucher.pnlItemCode)}{voucherDepartment(voucher) && ` · ${voucherDepartment(voucher)}`}
                           </p>
                         )}
                         <p className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-xs leading-4 text-slate-500">

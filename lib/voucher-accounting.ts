@@ -34,6 +34,8 @@ export type VoucherForPosting = {
   receivablePartnerCode?: string | null;
   categoryCode: string | null;
   pnlItemCode: string | null;
+  /** Bộ phận quản trị trên phiếu (lib/department-control). */
+  departmentCode?: string | null;
   depositAction: string | null;
   debtAction: string | null;
   /** Nguồn gốc chứng từ; phiếu tách từ dòng sao kê có luật định khoản riêng. */
@@ -56,6 +58,7 @@ export type JournalLineInput = {
   partnerCode?: string | null;
   categoryCode?: string | null;
   pnlItemCode?: string | null;
+  departmentCode?: string | null;
 };
 
 export function cashAccountFor(moneySourceCode: string) {
@@ -230,6 +233,8 @@ export function voucherJournalLines(
   const isPrepaidAllocation = voucher.debtAction === PREPAID_ALLOCATION_ACTION;
   // Tạm ứng cũng chưa lên P&L — hạng mục (nếu lỡ khai) không đi kèm dòng 141.
   const isEmployeeAdvance = account === EMPLOYEE_ADVANCE_ACCOUNT;
+  // 152 là tồn kho, không phải dòng P&L: bỏ hạng mục để không bị gom nhầm lên báo cáo.
+  const pnlItemCode = isAdvanceReceivable || isPrepaidAllocation || isEmployeeAdvance || account === "152" ? null : voucher.pnlItemCode;
   return {
     reason,
     lines: [
@@ -238,8 +243,9 @@ export function voucherJournalLines(
         debit: voucher.amount,
         partnerCode: isAdvanceReceivable ? (voucher.receivablePartnerCode || voucher.partnerCode) : voucher.partnerCode,
         categoryCode: voucher.categoryCode,
-        // 152 là tồn kho, không phải dòng P&L: bỏ hạng mục để không bị gom nhầm lên báo cáo.
-        pnlItemCode: isAdvanceReceivable || isPrepaidAllocation || isEmployeeAdvance || account === "152" ? null : voucher.pnlItemCode,
+        pnlItemCode,
+        // Bộ phận chỉ đi cùng dòng có mặt trên P&L.
+        ...(pnlItemCode && voucher.departmentCode ? { departmentCode: voucher.departmentCode } : {}),
       },
       { accountCode: cashAccount, credit: voucher.amount },
     ] as JournalLineInput[],
@@ -275,7 +281,7 @@ export function pnlItemGroupLookup(
  * PB-<mã công nợ> rút dần vào chi phí), 242 / 152 không phải dòng P&L nên bỏ hạng mục.
  */
 export function payableDebtDebitLine(
-  row: { recognizeExpense: boolean; allocationMonths: number | null; documentDate: Date; originalAmount: number; partnerCode: string | null; categoryCode: string | null; pnlItemCode: string | null },
+  row: { recognizeExpense: boolean; allocationMonths: number | null; documentDate: Date; originalAmount: number; partnerCode: string | null; categoryCode: string | null; pnlItemCode: string | null; departmentCode?: string | null },
   debtGroup: string | null,
 ): JournalLineInput {
   // Có lịch phân bổ (> 1 kỳ) thì LUÔN treo 242, bất kể cờ recognizeExpense: chi phí đã đi theo lịch
@@ -286,7 +292,7 @@ export function payableDebtDebitLine(
   const debitAccount = isAllocated ? "242" : debtGroup === "CAPEX" ? "211" : debtGroup === "COGS" ? cogsPurchaseAccount(row.documentDate) : "6428";
   return isAllocated || debitAccount === "152"
     ? { accountCode: debitAccount, debit: row.originalAmount, partnerCode: row.partnerCode }
-    : { accountCode: debitAccount, debit: row.originalAmount, partnerCode: row.partnerCode, categoryCode: row.categoryCode, pnlItemCode: row.pnlItemCode };
+    : { accountCode: debitAccount, debit: row.originalAmount, partnerCode: row.partnerCode, categoryCode: row.categoryCode, pnlItemCode: row.pnlItemCode, ...(row.pnlItemCode && row.departmentCode ? { departmentCode: row.departmentCode } : {}) };
 }
 
 /**

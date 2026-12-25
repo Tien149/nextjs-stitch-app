@@ -65,6 +65,10 @@ model MasterDataItem {
   /// nợ NCC, tiền cọc, số dư đầu kỳ) thì VẪN tính — cờ này chỉ dọn số công nợ ảo do tiền bán
   /// hàng bị gắn tên đối tác, không phải cái công tắc giấu nợ. Chỉ PARTNER dùng.
   skipDebtTracking   Boolean  @default(false)
+  /// Chỉ PNL_ITEM (khách 25/12/2026): bộ phận quản trị KIT / BAR / FOH / CHUNG và nhóm kiểm soát
+  /// A trực tiếp / B chia theo tỷ lệ / C chung. Để trống thì đoán theo tên (lib/department-control).
+  controlDepartment  String?
+  controlGroup       String?
   status             String   @default("ACTIVE")
   note               String?
   createdAt          DateTime @default(now())
@@ -492,6 +496,8 @@ model FinancialVoucher {
   /// Hạng mục quản trị trên báo cáo P&L. Để trống nghĩa là chưa phân loại chi tiết,
   /// không làm thay đổi bản chất hạch toán của phiếu.
   pnlItemCode             String?
+  /// Bộ phận quản trị chịu khoản chi: KIT / BAR / FOH / CHUNG. Trống = theo hạng mục P&L.
+  departmentCode          String?
   externalRef             String?
   counterpartyAccountNo   String?
   counterpartyAccountName String?
@@ -549,6 +555,8 @@ model DebtRecord {
   /// Hạng mục P&L của khoản chi phí đã phát sinh nhưng chưa thanh toán (khai khi tạo tay).
   /// Chỉ dùng cho công nợ PHẢI TRẢ - khoản phải thu khai ở nhóm hạng mục (pnlGroupCode).
   pnlItemCode           String?
+  /// Bộ phận quản trị chịu khoản chi: KIT / BAR / FOH / CHUNG. Trống = theo hạng mục P&L.
+  departmentCode        String?
   /// Nhóm hạng mục P&L (mã PNL_GROUP) của khoản PHẢI THU: khoản thu về không cần chi tiết tới
   /// từng hạng mục chi phí, chỉ cần biết thuộc nhóm nào trên báo cáo P&L.
   pnlGroupCode          String?
@@ -1872,6 +1880,8 @@ model Accrual {
   /// Hạng mục P&L của khoản chi được phân bổ. Bút toán phân bổ hàng kỳ mang mã này, nếu
   /// không thì số phân bổ chỉ là bút toán 6428 trơ, không xếp được vào dòng chi phí nào.
   pnlItemCode     String?
+  /// Bộ phận quản trị chịu khoản chi: KIT / BAR / FOH / CHUNG. Trống = theo hạng mục P&L.
+  departmentCode  String?
   totalAmount     Float
   startPeriod     String
   numberOfPeriods Float
@@ -2611,6 +2621,47 @@ model LegacyBookRow {
   file LegacyBookFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
   @@index([fileId, sheetIndex, rowNo])
+}
+
+/// Dữ liệu thu chi từng dòng trước 08/2026 (họp khách 25/12/2026): mỗi dòng Excel một dòng, chỉ để
+/// tra cứu, không cộng vào báo cáo nào. Xoá một lần nạp là xoá mọi dòng của nó.
+model LegacyEntryBatch {
+  id         String   @id @default(uuid())
+  fileName   String
+  rowCount   Int
+  totalIn    Float
+  totalOut   Float
+  uploadedBy String?
+  createdAt  DateTime @default(now())
+
+  entries LegacyEntry[]
+
+  @@index([createdAt])
+}
+
+model LegacyEntry {
+  id             String   @id @default(uuid())
+  batchId        String
+  rowNo          Int
+  entryDate      DateTime @db.Date
+  docNo          String   @default("")
+  /// RECEIPT (thu) | PAYMENT (chi)
+  entryType      String
+  branchCode     String
+  partnerName    String   @default("")
+  description    String   @default("")
+  categoryName   String   @default("")
+  departmentName String   @default("")
+  moneySource    String   @default("")
+  amountIn       Float    @default(0)
+  amountOut      Float    @default(0)
+  note           String   @default("")
+  searchText     String
+
+  batch LegacyEntryBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId])
+  @@index([branchCode, entryDate])
 }
 
 /// Ảnh chứng từ (khách 28/11/2026): phiếu hủy hàng và phiếu điều chuyển BẮT BUỘC có ảnh lúc lập.

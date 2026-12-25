@@ -494,7 +494,7 @@ export async function loadDirectPayrollExpenseRows(firstPeriod: string, lastPeri
   const accountByCode = new Map(accounts.map((account) => [account.code, account]));
   const knownBranchCodes = branches.map((row) => row.code);
 
-  const rows: Array<{ period: string; branchCode: string; accountType: string; reportGroup: string; pnlItemCode: string | null; categoryCode: string | null; departmentCode: string | null; debit: number; credit: number; sourceType: string; sourceCode: string }> = [];
+  const rows: Array<{ period: string; branchCode: string; accountType: string; reportGroup: string; pnlItemCode: string | null; categoryCode: string | null; departmentCode: string | null; controlDepartment: string | null; debit: number; credit: number; sourceType: string; sourceCode: string }> = [];
   const pushPayrollLine = (source: { sourceType: string; sourceCode: string; date: Date; branchCode: string }, line: JournalLineInput) => {
     const account = accountByCode.get(line.accountCode);
     const debit = line.debit || 0;
@@ -508,7 +508,10 @@ export async function loadDirectPayrollExpenseRows(firstPeriod: string, lastPeri
       reportGroup: account.reportGroup,
       pnlItemCode,
       categoryCode: line.categoryCode || null,
+      // Các bảng lương theo phòng ban vẫn suy bộ phận từ hạng mục như cũ; bộ phận ghi trên phiếu
+      // chỉ dùng cho báo cáo lãi lỗ theo bộ phận.
       departmentCode: null,
+      controlDepartment: line.departmentCode || null,
       debit,
       credit: 0,
       sourceType: source.sourceType,
@@ -3139,27 +3142,4 @@ export async function getRevenueSettlementReport(period: string, branchCode: str
       over: rows.filter((row) => row.status === "OVER").reduce((sum, row) => sum - row.remaining, 0),
     },
   };
-}
-
-export async function getCashflowForecast(period: string, branchCode: string, scenario: string) {
-  const balance = await getBalanceSheet(period, branchCode);
-  const cash = balance.rows.filter((row) => row.reportGroup === "CASH").reduce((sum, row) => sum + row.amount, 0);
-  const futurePeriods = Array.from({ length: 3 }, (_, index) => addPeriod(period, index + 1));
-  const [payables, accruals, assumptions] = await Promise.all([
-    prisma.supplierPayable.aggregate({ where: { status: "OPEN", ...(branchCode === "ALL" ? {} : { purchaseOrder: { branchCode } }) }, _sum: { outstandingAmount: true } }),
-    prisma.accrualSchedule.findMany({ where: { period: { in: futurePeriods }, status: "PLANNED", ...(branchCode === "ALL" ? {} : { accrual: { branchCode } }) }, include: { accrual: true } }),
-    prisma.forecastAssumption.findMany({ where: { period: { in: futurePeriods }, scenario, ...(branchCode === "ALL" ? {} : { branchCode }) } }),
-  ]);
-  let runningCash = cash;
-  const schedule = futurePeriods.map((futurePeriod, index) => {
-    const planned = assumptions.filter((row) => row.period === futurePeriod);
-    const inflow = planned.filter((row) => row.assumptionType === "INFLOW").reduce((sum, row) => sum + row.amount, 0);
-    const manualOutflow = planned.filter((row) => row.assumptionType === "OUTFLOW").reduce((sum, row) => sum + row.amount, 0);
-    const accrualOutflow = accruals.filter((row) => row.period === futurePeriod).reduce((sum, row) => sum + row.amount, 0);
-    const payableOutflow = index === 0 ? payables._sum.outstandingAmount || 0 : 0;
-    const outflow = manualOutflow + accrualOutflow + payableOutflow;
-    runningCash += inflow - outflow;
-    return { period: futurePeriod, openingCash: index === 0 ? cash : 0, inflow, outflow, closingCash: runningCash, risk: runningCash < 0 };
-  });
-  return { scenario, startingCash: cash, schedule };
 }

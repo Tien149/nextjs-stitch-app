@@ -50,6 +50,7 @@ export type LedgerRow = {
   agingBucket?: string;
   /** Hạng mục P&L của khoản PHẢI TRẢ — trả về để màn Công nợ mở sửa lại được khi user chọn nhầm. */
   pnlItemCode?: string | null;
+  departmentCode?: string | null;
   /** Nhóm hạng mục P&L của khoản PHẢI THU. */
   pnlGroupCode?: string | null;
   /** Phân bổ theo kỳ của khoản phải trả (lịch PB-<mã>). */
@@ -357,6 +358,7 @@ export async function loadDebtOverview({ branchCode, range, partnerCode }: { bra
         status: item.status,
         agingBucket: agingBucket(item.dueDate),
         pnlItemCode: item.pnlItemCode,
+        departmentCode: item.departmentCode,
         pnlGroupCode: item.pnlGroupCode,
         allocationMonths: item.allocationMonths,
         allocationStartPeriod: item.allocationStartPeriod,

@@ -7,7 +7,7 @@
  * - Màn Phân quyền: tab Báo cáo xếp theo nhóm, có dòng tiêu đề nhóm.
  *
  * Tab không thuộc nhóm nào (`REPORT_TABS_ELSEWHERE`) mở từ chỗ khác của menu: Thu chi ngày, Nguồn
- * tiền, Dự báo dòng tiền, Tiền về đủ chưa ở nhóm Tiền; Kỳ & Log gộp vào Nhật ký hệ thống (chỉ Admin,
+ * tiền, Dòng tiền năm, Tiền về đủ chưa ở nhóm Tiền; Kỳ & Log gộp vào Nhật ký hệ thống (chỉ Admin,
  * khoá/mở kỳ đã có ở Khóa sổ kỳ kế toán) nên không còn mục menu. Mở các tab này thì hàng tab chỉ
  * hiện đúng tab đó.
  */
@@ -15,10 +15,10 @@ export type ReportTabGroup = { id: string; label: string; icon: string; tabs: st
 
 export const REPORT_TAB_GROUPS: ReportTabGroup[] = [
   { id: "operations", label: "Vận hành", icon: "speed", tabs: ["dashboard", "operations"] },
-  { id: "budget", label: "Ngân sách", icon: "account_balance", tabs: ["budget", "payroll-budget"] },
+  { id: "budget", label: "Ngân sách", icon: "account_balance", tabs: ["budget", "payroll-budget", "department-budget"] },
   { id: "revenue", label: "Báo cáo doanh thu", icon: "point_of_sale", tabs: ["revenue-ledger", "sales-analysis", "revenue-area"] },
-  { id: "pnl", label: "P&L", icon: "query_stats", tabs: ["pnl", "daily-pnl", "yoy"] },
-  { id: "finance", label: "Báo cáo tài chính", icon: "balance", tabs: ["balance", "legacy-books"] },
+  { id: "pnl", label: "P&L", icon: "query_stats", tabs: ["pnl", "daily-pnl", "department-pnl", "department-setup", "yoy"] },
+  { id: "finance", label: "Báo cáo tài chính", icon: "balance", tabs: ["balance", "legacy-books", "legacy-entries"] },
 ];
 
 /** Tab của /reports hiện ở chỗ khác trên menu — nhãn dùng cho dòng tiêu đề ở màn Phân quyền. */

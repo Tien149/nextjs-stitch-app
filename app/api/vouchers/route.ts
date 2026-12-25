@@ -15,6 +15,7 @@ import { moneySourceMatchesDocumentChannel, normalizeVoucherDocumentChannel } fr
 import { depositCategoryDirection } from "@/lib/bank-statement-category";
 import { resolvableCategoryCodes } from "@/lib/cashflow-categories";
 import { orderByIds, parsePrintIds } from "@/lib/voucher-print-list";
+import { controlDepartmentOrNull } from "@/lib/department-control";
 
 /** Trạng thái không cho sửa/xoá vì chứng từ đã ghi sổ. */
 
@@ -469,6 +470,7 @@ export async function POST(request: Request) {
     // và màn hình đã hiện ô này, nhưng chỗ đọc body trước đây vứt mã đi nên khoản lãi ngân
     // hàng / bồi thường không bao giờ tách được dòng trên P&L.
     const pnlItemCode = VOUCHER_PNL_GROUPS[voucherType] ? cleanText(body.pnlItemCode) : "";
+    const departmentCode = voucherType === "PAYMENT" && pnlItemCode ? controlDepartmentOrNull(body.departmentCode) : null;
     const amount = toAmount(body.amount);
     const description = cleanText(body.description);
 
@@ -679,6 +681,7 @@ export async function POST(request: Request) {
               moneySourceCode,
               categoryCode: categoryCode || null,
               pnlItemCode: paymentPurpose && !isPrepaidAllocation ? null : (pnlItemCode || null),
+              departmentCode: paymentPurpose && !isPrepaidAllocation ? null : departmentCode,
               debtAction: paymentPurpose || receiptDebtAction,
               debtReference: debtReference || null,
               receivablePartnerCode: receivablePartner?.code || null,
@@ -829,6 +832,9 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
   const pnlItemCode = VOUCHER_PNL_GROUPS[current.voucherType]
     ? (body.pnlItemCode === undefined ? current.pnlItemCode || "" : cleanText(body.pnlItemCode))
     : "";
+  const departmentCode = current.voucherType === "PAYMENT" && pnlItemCode
+    ? controlDepartmentOrNull(body.departmentCode === undefined ? current.departmentCode : body.departmentCode)
+    : null;
   const voucherDate = requestedVoucherDate;
   const shiftValue = body.shift === undefined ? current.shift : (cleanText(body.shift).toUpperCase() || null);
   if (shiftValue && !isWorkShift(shiftValue)) {
@@ -1021,6 +1027,7 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
     moneySourceCode,
     categoryCode: categoryCode || null,
     pnlItemCode: isAdvanceReceivable ? null : (pnlItemCode || null),
+    departmentCode: isAdvanceReceivable ? null : departmentCode,
     debtAction,
     debtReference: current.voucherType === "RECEIPT" ? (requestedDebtReference || null) : current.debtReference,
     receivablePartnerCode: receivablePartner?.code || null,
@@ -1085,8 +1092,8 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
             previousApprovedBy: latest.approvedBy,
             autoReapprovedBy: latest.status === "APPROVED" ? session.name : null,
             bankStatementSync: bankSync,
-            before: { voucherDate: latest.voucherDate, shift: latest.shift, partnerCode: latest.partnerCode, partnerName: latest.partnerName, branchCode: latest.branchCode, moneySourceCode: latest.moneySourceCode, categoryCode: latest.categoryCode, pnlItemCode: latest.pnlItemCode, debtAction: latest.debtAction, receivablePartnerCode: latest.receivablePartnerCode, amount: latest.amount, description: latest.description },
-            after: { voucherDate, shift: shiftValue, partnerCode, partnerName, branchCode, moneySourceCode, categoryCode, pnlItemCode, debtAction, receivablePartnerCode: receivablePartner?.code || null, amount, description },
+            before: { voucherDate: latest.voucherDate, shift: latest.shift, partnerCode: latest.partnerCode, partnerName: latest.partnerName, branchCode: latest.branchCode, moneySourceCode: latest.moneySourceCode, categoryCode: latest.categoryCode, pnlItemCode: latest.pnlItemCode, departmentCode: latest.departmentCode, debtAction: latest.debtAction, receivablePartnerCode: latest.receivablePartnerCode, amount: latest.amount, description: latest.description },
+            after: { voucherDate, shift: shiftValue, partnerCode, partnerName, branchCode, moneySourceCode, categoryCode, pnlItemCode, departmentCode: data.departmentCode, debtAction, receivablePartnerCode: receivablePartner?.code || null, amount, description },
           },
         }),
       });

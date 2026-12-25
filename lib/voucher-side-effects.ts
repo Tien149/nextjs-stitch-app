@@ -336,6 +336,7 @@ type VoucherForSideEffects = {
   moneySourceCode: string;
   categoryCode: string | null;
   pnlItemCode?: string | null;
+  departmentCode?: string | null;
   amount: number;
   description: string;
   depositAction: string | null;
@@ -597,6 +598,7 @@ export async function applyVoucherSideEffects(
           // Giữ đúng hạng mục P&L của phiếu để từng kỳ phân bổ lên đúng dòng chi phí,
           // thay vì thành bút toán 6428 không phân loại được.
           pnlItemCode: voucher.pnlItemCode || null,
+          departmentCode: voucher.departmentCode || null,
           totalAmount: voucher.amount,
           actualAmount: voucher.amount,
           startPeriod: voucher.allocationStartPeriod,

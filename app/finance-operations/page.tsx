@@ -1,5 +1,6 @@
 "use client";
 
+import DepartmentSelect from "@/components/DepartmentSelect";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPeriodCount } from "@/lib/period-count";
 import { inDateRange, periodInRange } from "@/lib/date-range";
@@ -32,7 +33,7 @@ import { ShowMoreRows, useRowLimit } from "@/components/ShowMoreRows";
 const LINKABLE_EXPENSE_SOURCES = new Set(["VOUCHER_CASH", "VOUCHER_BANK", "MONEY_TRANSFER", "ACCRUAL", "DEPRECIATION", "DEBT_PAYABLE", "INVENTORY", "ASSET"]);
 type CashEntry = { id: string; date: string; createdAt: string; code: string; type: string; branchCode: string; moneySourceCode: string; description: string; pnlItemCode?: string | null; receipt: number; payment: number; balance: number };
 type Schedule = { id: string; period: string; amount: number; status: string };
-type Accrual = { id: string; code: string; name: string; branchCode: string; categoryCode: string; pnlItemCode: string | null; totalAmount: number; startPeriod: string; numberOfPeriods: number; status: string; sourceType: string | null; schedules: Schedule[] };
+type Accrual = { id: string; code: string; name: string; branchCode: string; categoryCode: string; pnlItemCode: string | null; departmentCode?: string | null; totalAmount: number; startPeriod: string; numberOfPeriods: number; status: string; sourceType: string | null; schedules: Schedule[] };
 type Check = { key: string; label: string; passed: boolean; count: number };
 type MoneyTransferDenomination = { id: string; denomination: number; quantity: number; amount: number };
 type MoneyTransfer = {
@@ -68,7 +69,7 @@ const emptyExpenseSummary: ExpenseSummary = { period: "", branchCode: "ALL", pos
 /** Bộ lọc bảng chi tiết chi phí: rỗng = không lọc. */
 type ExpenseDetailFilter = { source: string; line: string; item: string; query: string };
 const emptyExpenseDetailFilter: ExpenseDetailFilter = { source: "", line: "", item: "", query: "" };
-type MasterDataOption = { id: string; type: string; code: string; name: string; group: string | null; branch: string | null; status?: string; summarySourceName?: string | null };
+type MasterDataOption = { id: string; type: string; code: string; name: string; group: string | null; branch: string | null; status?: string; summarySourceName?: string | null; controlDepartment?: string | null; controlGroup?: string | null };
 type CashDepositEditForm = {
   transfer: MoneyTransfer;
   depositTargetType: "PKT" | "CO";
@@ -288,6 +289,7 @@ export default function FinanceOperationsPage() {
     branchCode: "HCM",
     categoryCode: "",
     pnlItemCode: "",
+    departmentCode: "",
     totalAmount: "12000000",
     startPeriod: new Date().toISOString().slice(0, 7),
     numberOfPeriods: "12",
@@ -2042,7 +2044,7 @@ export default function FinanceOperationsPage() {
                   <span className="text-xs font-bold text-slate-600">Hạng mục P&amp;L *</span>
                   <select
                     value={accrual.pnlItemCode}
-                    onChange={(e) => setAccrual({ ...accrual, pnlItemCode: e.target.value })}
+                    onChange={(e) => setAccrual({ ...accrual, pnlItemCode: e.target.value, departmentCode: "" })}
                     className="w-full pl-3 pr-8 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none shadow-sm transition-all cursor-pointer"
                     required
                   >
@@ -2055,6 +2057,16 @@ export default function FinanceOperationsPage() {
                     Quyết định số phân bổ từng kỳ đứng ở dòng chi phí nào trên P&amp;L và tab Tổng hợp chi phí.
                   </span>
                 </div>
+
+                <label className="block text-xs font-bold text-slate-600">
+                  Bộ phận *
+                  <DepartmentSelect
+                    value={accrual.departmentCode}
+                    pnlItemCode={accrual.pnlItemCode}
+                    items={pnlItems}
+                    onChange={(departmentCode) => setAccrual({ ...accrual, departmentCode })}
+                  />
+                </label>
 
                 <div className="flex flex-col gap-1.5">
                   <span className="text-xs font-bold text-slate-600">Tổng giá trị phân bổ (đ) *</span>
@@ -2220,6 +2232,15 @@ export default function FinanceOperationsPage() {
                             <span className="text-[11px] font-bold text-slate-700">
                               {row.pnlItemCode || "Chưa phân loại"}
                             </span>
+                          )}
+                          {canEdit && row.pnlItemCode && (
+                            <DepartmentSelect
+                              value={row.departmentCode || ""}
+                              pnlItemCode={row.pnlItemCode}
+                              items={pnlItems}
+                              onChange={(departmentCode) => void send({ action: "UPDATE_ACCRUAL_PNL_ITEM", accrualId: row.id, pnlItemCode: row.pnlItemCode, departmentCode }, "Đã cập nhật bộ phận. Chạy lại hạch toán kỳ trên Sổ cái để bút toán phân bổ nhận bộ phận mới.")}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 outline-none"
+                            />
                           )}
                         </div>
                       </div>

@@ -55,6 +55,8 @@ export function departmentNameMap(departments: Array<{ code: string; name: strin
     const alias = departmentFromWarehouseGroup(item.code) || departmentFromWarehouseGroup(item.name);
     if (alias && !names.has(alias)) names.set(alias, item.name);
   }
+  // Bộ phận quản trị "Chung" ghi trên phiếu chi (lib/department-control) không phải phòng ban.
+  if (!names.has("CHUNG")) names.set("CHUNG", "Chung");
   return names;
 }
 

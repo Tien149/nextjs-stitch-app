@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mẫu màn hình: bộ phận, ngân sách, dòng tiền</title>
+<meta name="claude:search" content="Bản mẫu tương tác của năm màn hình báo cáo nhà hàng: lãi lỗ theo bộ phận, kiểm soát ngân sách, dòng tiền năm, khai báo bộ phận và tra cứu dữ liệu cũ. Bấm tab, chọn tháng và bộ phận để xem. Mọi con số là số minh họa.">
+<style>
+:root{--ink:#0f172a;--mute:#5b6779;--line:#e2e8f0;--soft:#f8fafc;--blue:#1d5fd1;--tint:#eaf2fe;--bad:#b42318;--ok:#0b7a4b}
+*{box-sizing:border-box}
+body{margin:0;background:#eef2f7;color:var(--ink);font:14px/1.5 "Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+main{max-width:1440px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0}p{margin:0}
+.top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+.sample{background:#fff4d6;color:#7a4b00;border:1px solid #f2d48a;border-radius:6px;padding:4px 10px;font-weight:600;font-size:13px}
+nav{display:flex;gap:4px;overflow-x:auto;margin:16px 0;border-bottom:1px solid #cbd5e1}
+nav button{border:0;background:none;padding:10px 14px;font:inherit;font-weight:600;color:var(--mute);cursor:pointer;white-space:nowrap;border-bottom:3px solid transparent}
+nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue)}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:14px}
+.bar label{font-size:12px;font-weight:600;color:var(--mute)}
+select,input{display:block;margin-top:4px;font:inherit;color:var(--ink);padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;min-width:130px;max-width:100%}
+.seg{display:inline-flex;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#fff}
+.seg button{border:0;background:none;font:inherit;font-weight:600;padding:8px 14px;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:16px;min-width:0}
+.head{padding:14px 16px;border-bottom:1px solid var(--line)}.head p{color:var(--mute);font-size:13px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{padding:8px 9px;text-align:right;white-space:nowrap;border-bottom:1px solid #eef2f6;font-variant-numeric:tabular-nums}
+th{font-size:12px;color:#334155;background:var(--soft)}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:#fff}
+thead th:first-child{background:var(--soft)}
+td.l,th.l{text-align:left}
+tr.sum td{background:var(--tint);font-weight:700}
+tr.sub td{color:var(--mute);font-size:13px}tr.sub td:first-child{padding-left:32px}
+.exp{border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:0;text-align:left}
+.exp::before{content:"▸";display:inline-block;width:18px;color:var(--mute)}.exp[aria-expanded=true]::before{content:"▾"}
+.bad{color:var(--bad);font-weight:600}.ok{color:var(--ok);font-weight:600}
+.gl{border-left:1px solid #cbd5e1}
+.meter{display:inline-block;width:40px;height:6px;border-radius:3px;background:#e2e8f0;margin-right:8px;vertical-align:middle;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--blue)}.meter.over i{background:var(--bad)}
+.note{padding:12px 16px;color:var(--mute);font-size:13px}
+.ask{border-color:#f2d48a;background:#fffaf0}.ask ol{margin:0;padding:12px 16px 14px 36px}.ask li{margin:4px 0}.ask .head{border-color:#f5e3b5}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px}.kpi span{font-size:12px;font-weight:600;color:var(--mute)}.kpi b{display:block;font-size:21px;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:16px}.form label{font-size:12px;font-weight:600;color:var(--mute)}.form select,.form input{width:100%;min-width:0}.wide{grid-column:1/-1}
+.hl select{border:2px solid var(--blue)}
+.tag{display:inline-block;border-radius:5px;background:#e8eef6;padding:1px 8px;font-size:12px;font-weight:600}
+svg{display:block;width:100%;height:auto}svg text{font:12px system-ui,Arial,sans-serif;fill:#475569}
+#tip{min-height:22px;padding:0 16px 12px;font-size:13px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body><main>
+<div class="top"><div><h1>Mẫu màn hình: bộ phận, ngân sách, dòng tiền</h1></div><span class="sample">Bản mẫu · mọi con số đều là số minh họa</span></div>
+<nav role="tablist" id="nav"></nav>
+<div id="view"></div>
+</main>
+<script>
+const M=12,NOW=4; // giả định đã qua 4 tháng của năm 2027
+const D=["Bếp","Bar","FOH","Chung"];
+const season=[1.2,.85,1,.95,1,1,1.05,1.05,.95,1.05,1,1.1];
+const drift=(i,m)=>1+(((i*7+m*5)%9)-4)/60;           // lệch thực tế, cố định để số không nhảy
+const r=v=>Math.round(v/1e3)*1e3;
+const REV=[600e6,200e6,0,120e6];
+const revB=REV.map(b=>season.map(s=>r(b*s)));
+const revA=REV.map((b,d)=>season.map((s,m)=>m<NOW?r(b*s*(1+[.04,-.06,.03,.02][m]+d*.004)):0));
+// g: A trực tiếp, B phân bổ, C chung, X đầu tư; k: dòng báo cáo; pct: % doanh thu bộ phận; fix: số cố định/tháng
+const IT=[
+ ["Giá vốn Bếp",0,"gv",{pct:.27}],["Giá vốn Bar",1,"gv",{pct:.25}],
+ ["Lương Bếp",0,"lg",{fix:110e6}],["Lương Bar",1,"lg",{fix:35e6}],["Lương FOH",2,"lg",{fix:75e6}],
+ ["CP gas",0,"tt",{fix:9e6}],["CP than",0,"tt",{fix:3e6}],["CP test món",0,"tt",{fix:2e6}],["Công cụ dụng cụ bếp",0,"tt",{fix:4e6}],["Hóa chất, tẩy rửa",0,"tt",{fix:2.5e6}],
+ ["Công cụ dụng cụ bar",1,"tt",{fix:2e6}],["Đá, CO2",1,"tt",{fix:3e6}],
+ ["CP trang trí bàn",2,"tt",{fix:3e6}],["CP giặt ủi",2,"tt",{fix:1.5e6}],["Đồng phục FOH",2,"tt",{fix:1e6}],
+ ["Marketing",3,"cc",{fix:25e6}],["Lương văn phòng",3,"cc",{fix:90e6}],["Phần mềm, viễn thông",3,"cc",{fix:6e6}],["Thuế GTGT, phí khác",3,"cc",{fix:55e6}],
+ ["Đầu tư thiết bị",3,"cx",{fix:20e6}]].map(([n,d,k,o],i)=>({n,d,k,...o,
+  b:season.map((s,m)=>r(o.pct?o.pct*revB[d][m]:o.fix)),
+  a:season.map((s,m)=>m<NOW?r((o.pct?o.pct*revA[d][m]:o.fix)*drift(i,m)):0)}));
+const AL=[["Thuê mặt bằng",80e6,[30,20,50,0]],["Điện",30e6,[50,20,30,0]],["Nước",8e6,[60,20,20,0]],["Cơm nhân viên",18e6,[45,15,40,0]]]
+ .map(([n,v,p],i)=>({n,p,b:season.map(()=>v),a:season.map((s,m)=>m<NOW?r(v*(i?drift(i+3,m):1)):0)}));
+const nf=new Intl.NumberFormat("vi-VN");
+const f=v=>Math.abs(v)<.5?"-":v<0?`(${nf.format(Math.round(-v))})`:nf.format(Math.round(v));
+const pc=(a,b)=>b?(a/b*100).toFixed(1).replace(".",",")+"%":"-";
+const add=a=>a.reduce((x,y)=>x+y,0);
+const T=m=>"T"+(m+1);
+const opt=(l,s)=>l.map((x,i)=>`<option value="${i}" ${i==s?"selected":""}>${x}</option>`).join("");
+const ask=l=>`<section class="card ask"><div class="head"><h2>Cần chị chốt</h2></div><ol>${l.map(x=>`<li>${x}</li>`).join("")}</ol></section>`;
+const S={tab:0,p:{m:3,cum:false,src:"a",open:{}},k:{d:0,m:3},c:{q:0}};
+
+function ranged(arr,S){const from=S.cum?0:S.m;return add(arr.slice(from,S.m+1))}
+function split(total,p){const v=p.map(x=>Math.floor(total*x/100));v[p.lastIndexOf(Math.max(...p))]+=total-add(v);return v}
+function pnl(){
+ const s=S.p,src=s.src,R=(src=="a"?revA:revB).map(x=>ranged(x,s));
+ const by=k=>D.map((_,d)=>add(IT.filter(i=>i.k==k&&i.d==d).map(i=>ranged(i[src],s))));
+ const items=k=>IT.filter(i=>i.k==k).map(i=>[i.n,D.map((_,d)=>d==i.d?ranged(i[src],s):0)]);
+ const gv=by("gv"),lg=by("lg"),tt=by("tt"),cc=by("cc"),cx=by("cx");
+ const alI=AL.map(x=>[`${x.n} (${x.p.slice(0,3).join(" / ")}%)`,split(ranged(x[src],s),x.p)]);
+ const al=D.map((_,d)=>add(alI.map(x=>x[1][d])));
+ const ctl=D.map((_,d)=>R[d]-gv[d]-lg[d]-tt[d]);
+ const oth=[0,0,0,0];
+ const op=D.map((_,d)=>ctl[d]-al[d]-cc[d]-cx[d]+oth[d]);
+ const rows=[["Doanh thu",R],["A. Giá vốn",gv,items("gv")],["A. Lương bộ phận",lg,items("lg")],["A. Chi phí trực tiếp khác",tt,items("tt")],["Lãi bộ phận kiểm soát được",ctl,0,1],
+  ["B. Phân bổ (thuê, điện, nước, cơm)",al,alI],["C. Chi phí chung",cc,items("cc")],["CAPEX",cx,items("cx")],["Thu nhập khác",oth],["Lợi nhuận vận hành",op,0,1]];
+ const cell=v=>`<td class="${v<-.5?"bad":""}">${f(v)}</td>`;
+ const body=rows.map(([n,v,sub,sum])=>`<tr class="${sum?"sum":""}"><td>${sub?`<button class="exp" aria-expanded="${!!s.open[n]}" data-open="${n}">${n}</button>`:`<span style="padding-left:18px">${n}</span>`}</td>${v.map(cell).join("")}<td class="gl"><b>${f(add(v))}</b></td></tr>`
+  +(sub&&s.open[n]?sub.map(([a,b])=>`<tr class="sub"><td>${a}</td>${b.map(cell).join("")}<td class="gl">${f(add(b))}</td></tr>`).join(""):"")).join("");
+ const tr=add(R);
+ return `<div class="bar"><label>Tháng<select data-s="p.m">${opt(Array.from({length:src=="a"?NOW:M},(_,m)=>`${m+1}/2027`),s.m)}</select></label>
+ <div class="seg"><button data-set="p.cum:0" aria-pressed="${!s.cum}">Một tháng</button><button data-set="p.cum:1" aria-pressed="${s.cum}">Lũy kế từ đầu năm</button></div>
+ <div class="seg"><button data-set="p.src:a" aria-pressed="${src=="a"}">Thực tế</button><button data-set="p.src:b" aria-pressed="${src=="b"}">Ngân sách</button></div></div>
+ <section class="card"><div class="head"><h2>Lãi lỗ theo bộ phận</h2><p>${s.cum?"Lũy kế T1 đến ":"Tháng "}${s.cum?T(s.m):s.m+1}/2027 · ${src=="a"?"Thực tế":"Ngân sách"} · bấm vào dòng có mũi tên để xem từng hạng mục</p></div>
+ <div class="scroll"><table><thead><tr><th>Chỉ tiêu</th>${D.map(x=>`<th>${x}</th>`).join("")}<th class="gl">Toàn nhà hàng</th></tr></thead><tbody>${body}
+ <tr><td><span style="padding-left:18px">% giá vốn / doanh thu bộ phận</span></td><td>${pc(gv[0],R[0])}</td><td>${pc(gv[1],R[1])}</td><td>-</td><td>-</td><td class="gl">${pc(add(gv),tr)}</td></tr>
+ <tr><td><span style="padding-left:18px">% lương bộ phận / tổng doanh thu</span></td>${[0,1,2].map(d=>`<td>${pc(lg[d],tr)}</td>`).join("")}<td>-</td><td class="gl">${pc(add(lg),tr)}</td></tr></tbody></table></div>
+ <p class="note">Doanh thu cột Chung gồm phụ thu, phí phục vụ (SVC) và thuế GTGT. Cột Toàn nhà hàng luôn bằng báo cáo P&L hiện có.</p></section>`
+ +ask(["Các dòng và cột như trên đã đúng với sheet của chị chưa?","Tỷ lệ chia thuê, điện, nước, cơm cho Bếp / Bar / FOH là bao nhiêu? Trong mẫu là số ví dụ, xem ở tab Khai báo.","FOH không có doanh thu riêng nên luôn âm, giống file của chị. Chị giữ như vậy, hay muốn chia SVC về cho FOH?"]);
+}
+function budget(){
+ const {d,m}=S.k,all=IT.filter(i=>i.d==d&&(d<3||i.k!="x"));
+ const left=M-1-m;
+ const rows=all.map(i=>{const lim=i.pct?r(i.pct*revA[d][m]):i.b[m],yb=add(i.b),sp=add(i.a.slice(0,m+1));return{n:i.n,pct:i.pct,b:i.b[m],lim,a:i.a[m],yb,sp,rest:yb-sp,cap:left?(yb-sp)/left:0}});
+ const t=k=>add(rows.map(x=>x[k]));
+ const tr=(x,sum)=>{const o=x.a-x.lim,u=x.lim?x.a/x.lim:0,over=o>.5;return`<tr class="${sum?"sum":""}"><td>${x.n}${x.pct?` <span class="tag">${(x.pct*100).toFixed(0)}% doanh thu</span>`:""}</td><td>${f(x.b)}</td><td>${f(x.lim)}</td><td>${f(x.a)}</td><td class="${over?"bad":"ok"}">${over?"+":""}${f(o)}</td><td><span class="meter ${over?"over":""}"><i style="width:${Math.min(100,u*100)}%"></i></span>${pc(x.a,x.lim)}</td><td class="gl">${f(x.yb)}</td><td>${f(x.sp)}</td><td>${f(x.rest)}</td><td>${f(x.cap)}</td></tr>`};
+ const tot={n:"Tổng cộng",b:t("b"),lim:t("lim"),a:t("a"),yb:t("yb"),sp:t("sp"),rest:t("rest"),cap:t("cap")};
+ return `<div class="bar"><div class="seg">${D.map((x,i)=>`<button data-set="k.d:${i}" aria-pressed="${i==d}">${x}</button>`).join("")}</div><label>Tháng<select data-s="k.m">${opt(Array.from({length:NOW},(_,i)=>`${i+1}/2027`),m)}</select></label></div>
+ <section class="card"><div class="head"><h2>Kiểm soát ngân sách ${D[d]}, tháng ${m+1}/2027</h2><p>Hạn mức: khoản tính theo % thì lấy theo doanh thu thực tế, khoản cố định thì lấy theo ngân sách</p></div>
+ <div class="scroll"><table><thead><tr><th>Hạng mục</th><th>Ngân sách tháng</th><th>Hạn mức tháng</th><th>Thực tế</th><th>Vượt (+) / còn (-)</th><th>% dùng</th><th class="gl">Ngân sách năm</th><th>Đã chi lũy kế</th><th>Còn lại cả năm</th><th>Trần mỗi tháng còn lại</th></tr></thead><tbody>${rows.map(x=>tr(x)).join("")}${tr(tot,1)}</tbody></table></div>
+ <p class="note">Trần mỗi tháng còn lại = Còn lại cả năm chia cho ${left} tháng còn lại. Vượt hạn mức hiện chữ đỏ.</p></section>
+ <section class="card"><div class="head"><h2>${D[d]} theo từng tháng</h2></div><div class="scroll"><table><thead><tr><th>Tháng</th><th>Ngân sách chi phí</th><th>Thực tế chi phí</th><th>Doanh thu kế hoạch</th><th>Doanh thu thực tế</th></tr></thead><tbody>${season.map((_,i)=>`<tr><td>${T(i)}</td><td>${f(add(all.map(x=>x.b[i])))}</td><td>${f(add(all.map(x=>x.a[i])))}</td><td>${f(revB[d][i])}</td><td>${f(revA[d][i])}</td></tr>`).join("")}</tbody></table></div></section>`
+ +ask(["Trưởng bộ phận có được tự vào xem không? Nếu có, bếp trưởng chỉ thấy tab Bếp, quản lý thấy hết.","Phần phân bổ (thuê, điện, nước, cơm) không nằm trong màn này vì bộ phận không tự kiểm soát được. Đúng ý chị chưa?","Khi vượt hạn mức: chỉ báo đỏ, hay chặn luôn không cho duyệt chi?"]);
+}
+function cash(){
+ const tot=(s)=>season.map((_,m)=>add(REV.map((_,d)=>(s=="a"?revA:revB)[d][m])));
+ const it=(k,s)=>season.map((_,m)=>add(IT.filter(i=>k.includes(i.k)).map(i=>i[s][m]))),al=s=>season.map((_,m)=>add(AL.map(x=>x[s][m])));
+ const off=IT.find(i=>i.n=="Lương văn phòng");
+ const L=s=>{const pay=it(["lg"],s).map((v,m)=>v+off[s][m]);
+  return[["Thu bán hàng",tot(s),1],["Thu khác",season.map((_,m)=>s=="b"?5e6:m<NOW?[4e6,7e6,3e6,6e6][m]:0),1],["Trả nhà cung cấp",it(["gv"],s),-1],["Lương",pay,-1],["Chi phí hoạt động",it(["tt","cc"],s).map((v,m)=>v-off[s][m]+al(s)[m]),-1],["Đầu tư",it(["cx"],s),-1]]};
+ const PB=L("b"),PA=L("a"),net=P=>season.map((_,m)=>add(P.map(x=>x[1][m]*x[2])));
+ const start=350e6,nb=net(PB),na=net(PA),cb=[],ca=[],cn=[];
+ for(let m=0;m<M;m++){cb[m]=(m?cb[m-1]:start)+nb[m];if(m<NOW)ca[m]=(m?ca[m-1]:start)+na[m];cn[m]=m<NOW?ca[m]:cn[m-1]+nb[m]}
+ const ms=[0,1,2].map(i=>S.c.q*3+i);
+ const tri=(b,a,good,ob)=>{const x=a-b;return`<td class="gl">${f(b)}</td>${ob?`<td>-</td><td>-</td>`:`<td>${f(a)}</td><td class="${Math.abs(x)<.5?"":(x*good>0?"ok":"bad")}">${x>.5?"+":""}${f(x)}</td>`}`};
+ const row=(n,b,a,good,sum)=>`<tr class="${sum?"sum":""}"><td>${n}</td>${ms.map(m=>tri(b[m],a[m]||0,good,m>=NOW)).join("")}</tr>`;
+ const W=1100,H=260,l=70,rr=150,tp=16,bt=30,vals=[...cb,...cn],step=500e6,lo=Math.min(0,Math.floor(Math.min(...vals)/step)*step),hi=Math.ceil(Math.max(...vals)/step)*step;
+ const X=m=>l+m*(W-l-rr)/11,Y=v=>tp+(hi-v)/(hi-lo)*(H-tp-bt),P=(a,s=0)=>a.map((v,i)=>`${i?"L":"M"}${X(i+s)},${Y(v)}`).join("");
+ let g="";for(let v=lo;v<=hi+1;v+=step)g+=`<line x1="${l}" x2="${W-rr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e2e8f0"/><text x="${l-8}" y="${Y(v)+4}" text-anchor="end">${nf.format(v/1e6)}</text>`;
+ const ey=[Y(cb[11]),Y(cn[11])];if(Math.abs(ey[0]-ey[1])<16){const mid=(ey[0]+ey[1])/2,s=ey[0]<ey[1]?-8:8;ey[0]=mid+s;ey[1]=mid-s}
+ S.c.data={cb,ca,cn};
+ return `<div class="kpis"><div class="kpi"><span>Tiền cuối ${T(NOW-1)}, thực tế</span><b>${f(ca[NOW-1])}</b></div><div class="kpi"><span>So với kế hoạch</span><b class="${ca[NOW-1]<cb[NOW-1]?"bad":"ok"}">${ca[NOW-1]>cb[NOW-1]?"+":""}${f(ca[NOW-1]-cb[NOW-1])}</b></div><div class="kpi"><span>Dự kiến cuối năm, tính lại theo thực tế</span><b>${f(cn[11])}</b></div></div>
+ <section class="card"><div class="head"><h2>Tiền cuối kỳ từng tháng 2027 (triệu đồng)</h2><p>Rê chuột hoặc chạm vào tháng để xem số</p></div>
+ <svg id="ch" viewBox="0 0 ${W} ${H}" role="img" aria-label="Tiền cuối kỳ: kế hoạch và thực tế, 12 tháng">${g}${season.map((_,m)=>`<text x="${X(m)}" y="${H-8}" text-anchor="middle">${T(m)}</text>`).join("")}
+ <path d="${P(cb)}" fill="none" stroke="#8793a5" stroke-width="2"/><path d="${P(cn.slice(NOW-1),NOW-1)}" fill="none" stroke="#257de0" stroke-width="2" stroke-dasharray="6 5"/><path d="${P(ca)}" fill="none" stroke="#257de0" stroke-width="2.5"/>
+ ${ca.map((v,m)=>`<circle cx="${X(m)}" cy="${Y(v)}" r="4.5" fill="#257de0" stroke="#fff" stroke-width="2"/>`).join("")}
+ <text x="${W-rr+10}" y="${ey[0]+4}">Kế hoạch</text><text x="${W-rr+10}" y="${ey[1]+4}" style="fill:#0f172a;font-weight:600">Thực tế + dự kiến</text>
+ ${season.map((_,m)=>`<rect data-m="${m}" x="${X(m)-40}" y="0" width="80" height="${H}" fill="transparent"/>`).join("")}</svg><div id="tip"></div></section>
+ <div class="bar"><div class="seg">${[0,1,2,3].map(q=>`<button data-set="c.q:${q}" aria-pressed="${q==S.c.q}">Quý ${q+1}</button>`).join("")}</div></div>
+ <section class="card"><div class="head"><h2>Dòng tiền kế hoạch so với thực tế</h2><p>Chênh lệch màu xanh là có lợi cho tiền, màu đỏ là bất lợi</p></div><div class="scroll"><table><thead><tr><th rowspan="2">Khoản</th>${ms.map(m=>`<th class="gl" colspan="3" style="text-align:center">Tháng ${m+1}</th>`).join("")}</tr><tr>${ms.map(()=>`<th class="gl">Kế hoạch</th><th>Thực tế</th><th>Chênh lệch</th>`).join("")}</tr></thead><tbody>
+ ${row("Tiền đầu kỳ",season.map((_,m)=>m?cb[m-1]:start),season.map((_,m)=>m?ca[m-1]:start),1)}${PB.map((x,i)=>row(x[0],x[1],PA[i][1],x[2])).join("")}${row("Tiền cuối kỳ",cb,ca,1,1)}
+ <tr><td>Tiền cuối kỳ dự kiến, tính lại</td>${ms.map(m=>`<td class="gl" colspan="3">${f(cn[m])}</td>`).join("")}</tr></tbody></table></div>
+ <p class="note">Kế hoạch lấy từ ngân sách doanh thu và chi phí chị đã nhập, không tính khấu hao vì không phải tiền chi ra. Tháng nào có số thực tế thì tự so sánh, các tháng sau tính tiếp từ tiền thật đang có.</p></section>`
+ +ask(["Doanh thu kế hoạch là số đã gồm thuế GTGT và SVC chưa?","Tiền nhà cung cấp thường trả sau bao nhiêu ngày? Trong mẫu đang tính trả ngay trong tháng.","Có khoản vay, góp vốn, chia lợi nhuận nào cần thêm dòng riêng không?"]);
+}
+function setup(){
+ const g={gv:"A. Trực tiếp",lg:"A. Trực tiếp",tt:"A. Trực tiếp",cc:"C. Chung",cx:"CAPEX"};
+ return `<div class="two"><section class="card"><div class="head"><h2>Phiếu chi: thêm ô Bộ phận</h2><p>Chọn hạng mục thì bộ phận tự điền, vẫn đổi được</p></div><div class="form">
+ <label class="wide">Diễn giải<input value="Thay gas bếp ngày 12/04"></label><label>Số tiền<input value="3.200.000" inputmode="numeric"></label><label>Hạng mục P&L<select id="it">${opt(IT.filter(i=>i.k=="tt"||i.k=="cc").map(i=>i.n),0)}</select></label>
+ <label class="wide hl">Bộ phận (bắt buộc)<select id="dp">${opt([...D.slice(0,3),"Chung"],0)}</select></label></div></section>
+ <section class="card"><div class="head"><h2>Tỷ lệ phân bổ theo tháng</h2><p>Khai một lần, tháng sau tự dùng lại nếu không đổi</p></div><div class="scroll"><table><thead><tr><th>Khoản</th><th>Bếp</th><th>Bar</th><th>FOH</th><th>Tổng</th></tr></thead><tbody>${AL.map(x=>`<tr><td>${x.n}</td>${x.p.slice(0,3).map(v=>`<td>${v}%</td>`).join("")}<td><b>${add(x.p)}%</b></td></tr>`).join("")}</tbody></table></div><p class="note">Tổng phải đủ 100% mới lưu được.</p></section></div>
+ <section class="card"><div class="head"><h2>Hạng mục chi phí thuộc bộ phận nào</h2><p>Khai một lần trong Cấu hình danh mục. Số cũ tự theo khai báo này, không phải nhập lại</p></div><div class="scroll"><table><thead><tr><th>Hạng mục</th><th class="l">Bộ phận</th><th class="l">Nhóm</th></tr></thead><tbody>${IT.map(i=>`<tr><td>${i.n}</td><td class="l">${D[i.d]}</td><td class="l">${g[i.k]}</td></tr>`).join("")}${AL.map(x=>`<tr><td>${x.n}</td><td class="l">Chia theo tỷ lệ</td><td class="l">B. Phân bổ</td></tr>`).join("")}</tbody></table></div></section>`
+ +ask(["Danh sách hạng mục của từng bộ phận: em lấy theo file Excel của chị khi chị gửi.","Một phiếu chi có khi nào dùng chung cho hai bộ phận và cần tách tiền không?"]);
+}
+const OLD=[["05/03/2026","PC0312","Chi","Công ty Rau Sạch A","Mua rau tuần 1 tháng 3","Giá vốn","Bếp","Tiền mặt",0,4200000],["06/03/2026","PT0288","Thu","Khách lẻ","Doanh thu ca tối","Doanh thu","","Ngân hàng",18500000,0],["18/04/2026","PC0415","Chi","Điện lực","Tiền điện tháng 3","Điện","Chung","Ngân hàng",0,28400000],["02/05/2026","PC0501","Chi","Xưởng may B","Đồng phục phục vụ","Đồng phục","FOH","Ngân hàng",0,4200000],["20/06/2026","PC0633","Chi","Đại lý Gas C","Gas bếp tháng 6","CP gas","Bếp","Tiền mặt",0,8900000]];
+function old(){
+ const q=(S.q||"").toLowerCase().replace(/\./g,""),hit=OLD.filter(x=>!q||x.join(" ").toLowerCase().includes(q));
+ return `<div class="bar"><label>Tìm số tiền, tên, diễn giải<input id="q" value="${(S.q||"").replace(/[&"<]/g,"")}" placeholder="VD: 4.200.000 hoặc gas" style="width:300px"></label></div>
+ <section class="card"><div class="head"><h2>Dữ liệu trước 08/2026</h2><p>Mỗi dòng Excel là một dòng ở đây, đẩy lên bằng file mẫu đúng các cột này</p></div><div class="scroll"><table><thead><tr><th>Ngày</th>${["Số chứng từ","Thu / Chi","Đối tác","Diễn giải","Hạng mục","Bộ phận","Nguồn tiền"].map(x=>`<th class="l">${x}</th>`).join("")}<th>Tiền thu</th><th>Tiền chi</th></tr></thead><tbody>${hit.map(x=>`<tr>${x.map((v,i)=>i>7?`<td>${f(v)}</td>`:`<td class="l">${v||"-"}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="10">Không có dòng nào khớp</td></tr>`}<tr class="sum"><td>Tổng ${hit.length} dòng</td><td colspan="7"></td><td>${f(add(hit.map(x=>x[8])))}</td><td>${f(add(hit.map(x=>x[9])))}</td></tr></tbody></table></div>
+ <p class="note">Chỉ để tra cứu, không cộng vào báo cáo. File mẫu còn có thêm cột Cửa hàng và Ghi chú.</p></section>`
+ +ask(["Các cột trên đã đủ chưa, có cần thêm cột nào không?","Chỉ để tra cứu, hay chị muốn cộng cả vào báo cáo?"]);
+}
+const V=[["Lãi lỗ theo bộ phận",pnl],["Kiểm soát ngân sách",budget],["Dòng tiền năm",cash],["Khai báo bộ phận",setup],["Dữ liệu trước 08/2026",old]];
+function draw(){
+ nav.innerHTML=V.map((v,i)=>`<button role="tab" aria-selected="${i==S.tab}" data-tab="${i}">${i+1}. ${v[0]}</button>`).join("");
+ view.innerHTML=V[S.tab][1]();
+}
+const nav=document.getElementById("nav"),view=document.getElementById("view");
+const put=(k,v)=>{const[a,b]=k.split(".");S[a][b]=b=="src"?v:b=="cum"?v=="1":+v;if(S.p.src=="a"&&S.p.m>=NOW)S.p.m=NOW-1;draw()};
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+ if(d.tab){S.tab=+d.tab;history.replaceState(null,"","#"+(S.tab+1));draw()}else if(d.set)put(...d.set.split(":"));else if(d.open){S.p.open[d.open]=!S.p.open[d.open];draw()}});
+document.addEventListener("change",e=>{if(e.target.dataset.s)put(e.target.dataset.s,e.target.value);
+ if(e.target.id=="it"){const i=IT.filter(i=>i.k=="tt"||i.k=="cc")[+e.target.value];document.getElementById("dp").value=i.d}});
+document.addEventListener("input",e=>{if(e.target.id=="q"){S.q=e.target.value;const p=e.target.selectionStart;draw();const q=document.getElementById("q");q.focus();q.setSelectionRange(p,p)}});
+document.addEventListener("pointerover",e=>{const m=e.target.dataset&&e.target.dataset.m;if(m===undefined)return;const c=S.c.data;document.getElementById("tip").innerHTML=`<b>Tháng ${+m+1}</b>: kế hoạch ${f(c.cb[m])} · ${m<NOW?"thực tế":"dự kiến"} <b>${f(c.cn[m])}</b>`});
+S.tab=Math.min(4,Math.max(0,(parseInt(location.hash.slice(1))||1)-1));draw();
+</script>
+</body></html>

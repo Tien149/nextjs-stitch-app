@@ -1,3 +1,4 @@
+import { controlDepartmentOrNull } from "@/lib/department-control";
 import { recalcWalletFees } from "@/lib/wallet-fee-recalc";
 import { claimedGrossOf } from "@/lib/wallet-claimed-gross";
 import { NextResponse } from "next/server";
@@ -1901,6 +1902,7 @@ export async function POST(request: Request) {
           branchCode,
           categoryCode: cleanText(body.categoryCode) || "OPEX",
           pnlItemCode,
+          departmentCode: pnlItemCode ? controlDepartmentOrNull(body.departmentCode) : null,
           totalAmount,
           startPeriod,
           numberOfPeriods,
@@ -1935,8 +1937,12 @@ export async function POST(request: Request) {
         if (!pnlItem) businessError(`Hạng mục P&L [${pnlItemCode}] không tồn tại hoặc đã ngừng hoạt động`);
       }
 
-      const updated = await prisma.accrual.update({ where: { id: accrual!.id }, data: { pnlItemCode } });
-      await writeAuditLog({ session: auth.session, module: "FINANCE_OPERATIONS", action: "UPDATE_ACCRUAL_PNL_ITEM", entityType: "Accrual", entityId: updated.id, entityCode: updated.code, branchCode: updated.branchCode, metadata: { before: accrual!.pnlItemCode, after: pnlItemCode } });
+      // Đổi hạng mục mà không gửi bộ phận thì bộ phận về theo hạng mục mới.
+      const departmentCode = !pnlItemCode ? null
+        : body.departmentCode !== undefined ? controlDepartmentOrNull(body.departmentCode)
+          : pnlItemCode === accrual!.pnlItemCode ? accrual!.departmentCode : null;
+      const updated = await prisma.accrual.update({ where: { id: accrual!.id }, data: { pnlItemCode, departmentCode } });
+      await writeAuditLog({ session: auth.session, module: "FINANCE_OPERATIONS", action: "UPDATE_ACCRUAL_PNL_ITEM", entityType: "Accrual", entityId: updated.id, entityCode: updated.code, branchCode: updated.branchCode, metadata: { before: accrual!.pnlItemCode, after: pnlItemCode, departmentBefore: accrual!.departmentCode, departmentAfter: departmentCode } });
       return NextResponse.json(updated);
     }
 

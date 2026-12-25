@@ -57,6 +57,8 @@ type MatrixLineRow = {
   departmentCode: string | null;
   /** Bút toán phiếu chi / công nợ phải trả — phần lương của nó P&L đọc thẳng chứng từ (DIRECT_PAYROLL_SOURCE_TYPES). */
   directPayrollSource?: boolean;
+  /** Bộ phận quản trị ghi trên chứng từ lương lẻ — chỉ báo cáo theo bộ phận đọc. */
+  controlDepartment?: string | null;
   debit: number;
   credit: number;
 };
@@ -94,12 +96,13 @@ async function loadYearJournalLines(firstPeriod: string, lastPeriod: string, bra
   `);
 }
 
-export async function getPnlMatrix(year: string, branchCode: string) {
+/** Mọi số thô của bảng 12 tháng — tách riêng để một lần đọc CSDL dựng được hai cách quy đổi ngân sách. */
+export async function loadPnlMatrixInput(year: string, branchCode: string) {
   const months = yearMonths(year);
   const yearStart = new Date(`${year}-01-01T00:00:00`);
   const yearEnd = new Date(`${Number(year) + 1}-01-01T00:00:00`);
   const branchFilter = branchCode === "ALL" ? {} : { branchCode };
-  const [allJournalRows, catalogPnlItems, pnlGroups, categories, revenueGroups, departments, allRevenueRows, allPayrollRows, allPayrollDeptRows, targets, payableDebts, allDepreciationRows, allPayrollPnlRows, allDirectPayrollRows, history] = await Promise.all([
+  return Promise.all([
     loadYearJournalLines(months[0], months[11], branchCode),
     prisma.masterDataItem.findMany({ where: { type: "PNL_ITEM" }, select: { code: true, name: true, group: true, subGroup: true, status: true } }),
     prisma.masterDataItem.findMany({ where: { type: "PNL_GROUP" }, select: { code: true, name: true, group: true, status: true } }),
@@ -160,6 +163,33 @@ export async function getPnlMatrix(year: string, branchCode: string) {
     // Số P&L nhập tay của các tháng trước khi lên phần mềm (lib/pnl-history.ts).
     loadPnlHistory(months[0], months[11], branchCode),
   ]);
+}
+
+/** Một khoản ĐÃ được cộng vào P&L, kèm cửa hàng / hạng mục / bộ phận (lib/department-pnl). */
+export type PnlMatrixEntry = {
+  monthIndex: number;
+  branchCode: string;
+  lineKey: PnlLineKey;
+  amount: number;
+  itemCode: string | null;
+  itemName: string | null;
+  departmentCode: string | null;
+};
+
+export type PnlMatrixOptions = {
+  input?: Awaited<ReturnType<typeof loadPnlMatrixInput>>;
+  /**
+   * Ngân sách khai theo % doanh thu quy ra tiền theo đâu: "actual" (mặc định, như tab Ngân sách) =
+   * doanh thu thực tế khi đã có; "target" = doanh thu kế hoạch, tức ngân sách chốt đầu năm.
+   */
+  percentBase?: "actual" | "target";
+  /** Nhận từng khoản đúng lúc nó được cộng vào tổng, nên cộng lại luôn bằng P&L. */
+  onEntry?: (entry: PnlMatrixEntry) => void;
+};
+
+export async function getPnlMatrix(year: string, branchCode: string, options: PnlMatrixOptions = {}) {
+  const months = yearMonths(year);
+  const [allJournalRows, catalogPnlItems, pnlGroups, categories, revenueGroups, departments, allRevenueRows, allPayrollRows, allPayrollDeptRows, targets, payableDebts, allDepreciationRows, allPayrollPnlRows, allDirectPayrollRows, history] = options.input || await loadPnlMatrixInput(year, branchCode);
   // Tháng × nhà hàng đã nhập tay thì bỏ số hệ thống của đúng ô đó — không cộng trùng.
   const systemRow = (row: { period: string; branchCode: string }) => !history.covers(row.period, row.branchCode);
   const journalRows = allJournalRows.filter(systemRow);
@@ -246,6 +276,7 @@ export async function getPnlMatrix(year: string, branchCode: string) {
       pnlItemCode: row.pnlItemCode,
       categoryCode: row.categoryCode,
       departmentCode: row.departmentCode,
+      controlDepartment: row.controlDepartment,
       debit: row.debit,
       credit: row.credit,
     })),
@@ -299,6 +330,16 @@ export async function getPnlMatrix(year: string, branchCode: string) {
     // CAPEX chỉ lấy bên Nợ (xem pnlLineAmount) — trừ vế Có 242 của phân bổ vào đây là CAPEX âm.
     const signed = pnlLineAmount(lineKey, journalLine);
     totals[monthIndex][lineKey] += signed;
+    if (options.onEntry) {
+      const isDepreciation = row.reportGroup === DEPRECIATION_PNL_ACCOUNT.reportGroup;
+      const itemCode = lineKey === "otherIncome" ? row.pnlItemCode : tree.resolveItemCode(journalLine);
+      options.onEntry({
+        monthIndex, branchCode: row.branchCode, lineKey, amount: signed,
+        itemCode, itemName: (itemCode && tree.pnlItemRefOf(itemCode)?.name) || null,
+        // Khấu hao cả nhà hàng là một hạng mục chung, không tách theo nơi đặt tài sản.
+        departmentCode: isDepreciation ? null : row.controlDepartment || row.departmentCode,
+      });
+    }
     const branchBuckets = branchTotals.get(row.branchCode) || months.map(() => emptyBucket());
     branchBuckets[monthIndex][lineKey] += signed;
     // Lãi vay: số ghi nhớ trong OPEX / CP khác để EBITDA cộng lại (finalizePnl).
@@ -373,6 +414,7 @@ export async function getPnlMatrix(year: string, branchCode: string) {
       const categoryCode = isRevenueComponentCategory(line.categoryCode) ? line.categoryCode ?? null : revenueGroups.groupOf(row.revenueSource).code;
       tree.add({ account: { accountType: "REVENUE", reportGroup: "" }, pnlItemCode: line.pnlItemCode ?? null, categoryCode, debit, credit }, monthIndex);
       totals[monthIndex].revenue += amount;
+      options.onEntry?.({ monthIndex, branchCode: row.branchCode, lineKey: "revenue", amount, itemCode: categoryCode, itemName: null, departmentCode: isRevenueComponentCategory(categoryCode) ? null : line.departmentCode ?? null });
       branchBuckets[monthIndex].revenue += amount;
       const lineDept = line.departmentCode || UNASSIGNED_DEPARTMENT;
       bumpSeries(revenueByDepartment, lineDept, revenueDeptLabel(lineDept), monthIndex, amount);
@@ -405,6 +447,7 @@ export async function getPnlMatrix(year: string, branchCode: string) {
     branchBuckets[monthIndex].revenue += amount;
     branchTotals.set(line.branchCode, branchBuckets);
     const dept = pnlHistoryRevenueDepartment(line.revenueKind) || UNASSIGNED_DEPARTMENT;
+    options.onEntry?.({ monthIndex, branchCode: line.branchCode, lineKey: "revenue", amount, itemCode: line.revenueCategory || null, itemName: null, departmentCode: pnlHistoryRevenueDepartment(line.revenueKind) });
     bumpSeries(revenueByDepartment, dept, revenueDeptLabel(dept), monthIndex, amount);
     // SVC / thuế GTGT nhập tay đứng đúng dòng riêng như số từ file POS.
     if (line.revenueCategory === REVENUE_SVC_CATEGORY_CODE) svcMonths[monthIndex] += amount;
@@ -466,8 +509,10 @@ export async function getPnlMatrix(year: string, branchCode: string) {
   };
   const resolveTargetAmount = (target: { period: string; branchCode: string; targetMode: string; targetPercent: number | null; targetValue: number }) => {
     if (target.targetMode !== "PERCENT_REVENUE" || !target.targetPercent) return target.targetValue;
+    const planned = revenueTargetByPeriodBranch.get(`${target.period}|${target.branchCode}`) || 0;
+    if (options.percentBase === "target" && planned > 0) return planned * target.targetPercent;
     const actual = actualRevenueOf(target.period, target.branchCode);
-    const base = Math.abs(actual) > 0.5 ? actual : revenueTargetByPeriodBranch.get(`${target.period}|${target.branchCode}`) || 0;
+    const base = Math.abs(actual) > 0.5 ? actual : planned;
     return base * target.targetPercent;
   };
   const zeros12 = () => Array.from({ length: 12 }, () => 0);

@@ -381,17 +381,21 @@ export const moduleTabs: Record<string, Array<{ id: string; label: string }>> = 
     { id: "operations", label: "Vận hành" },
     { id: "budget", label: "Ngân sách" },
     { id: "payroll-budget", label: "Ngân sách nhân sự" },
+    { id: "department-budget", label: "Kiểm soát ngân sách" },
     { id: "revenue-ledger", label: "Sổ doanh thu" },
     { id: "sales-analysis", label: "DT theo ca & món" },
     { id: "revenue-area", label: "Theo khu vực" },
     { id: "pnl", label: "Hoạch định P&L" },
     { id: "daily-pnl", label: "Báo cáo theo ngày" },
+    { id: "department-pnl", label: "Lãi lỗ theo bộ phận" },
+    { id: "department-setup", label: "Khai báo bộ phận" },
     { id: "yoy", label: "Biến động YoY" },
     { id: "balance", label: "Bảng cân đối" },
     { id: "legacy-books", label: "Sổ sách kế toán trước 08/2026" },
+    { id: "legacy-entries", label: "Dữ liệu trước 08/2026" },
     { id: "daily-cash", label: "Thu chi ngày" },
     { id: "cash-source", label: "Nguồn tiền" },
-    { id: "cashflow", label: "Dự báo dòng tiền" },
+    { id: "cashflow", label: "Dòng tiền năm" },
     { id: "revenue-settlement", label: "Tiền về đủ chưa" },
     { id: "activity", label: "Kỳ & Log" },
   ],
@@ -492,7 +496,7 @@ export function allowedSubTabs(session: DemoSession | null | undefined, path: st
 /** Biểu tượng hiển thị của từng tab, tách khỏi khai báo quyền để giữ moduleTabs gọn. */
 export const moduleTabIcons: Record<string, string> = {
   dashboard: "dashboard", operations: "fact_check", budget: "price_check", "payroll-budget": "groups", "daily-cash": "receipt", "cash-source": "savings", "revenue-ledger": "point_of_sale", "sales-analysis": "restaurant_menu", "revenue-area": "table_restaurant", "revenue-settlement": "rule",
-  activity: "history", pnl: "finance", "daily-pnl": "calendar_view_day", yoy: "query_stats", cashflow: "timeline", balance: "account_balance", "legacy-books": "folder_zip",
+  activity: "history", pnl: "finance", "daily-pnl": "calendar_view_day", yoy: "query_stats", cashflow: "timeline", balance: "account_balance", "legacy-books": "folder_zip", "legacy-entries": "manage_search", "department-pnl": "groups_2", "department-budget": "speed", "department-setup": "rule_settings",
   cashbook: "account_balance_wallet", accruals: "calendar_month", expenses: "payments", closing: "lock",
   requests: "assignment", quotes: "compare_arrows", "price-lists": "sell", orders: "local_shipping", templates: "playlist_add_check",
   stock: "inventory", transactions: "swap_horiz", inbound: "download", outbound: "upload", transfer: "sync_alt", items: "category", recipes: "menu_book",
@@ -556,7 +560,7 @@ const MODULE_TAB_FAMILIES: Record<string, Record<string, string[]>> = {
   // Báo cáo Doanh thu theo ca & món (20/11/2026) đọc cùng dòng import với Sổ doanh thu — ai xem
   // được Sổ doanh thu thì xem được báo cáo này, khỏi phải tick lại cho từng vai trò.
   // Báo cáo theo ngày (23/11/2026) đọc số P&L tháng — ai xem được Hoạch định P&L thì xem được.
-  "/reports": { "revenue-ledger": ["sales-analysis", "revenue-area"], pnl: ["daily-pnl"] },
+  "/reports": { "revenue-ledger": ["sales-analysis", "revenue-area"], pnl: ["daily-pnl", "department-pnl", "department-setup"], budget: ["department-budget"], "legacy-books": ["legacy-entries"] },
 };
 
 export function allowedMenuTabs(session: DemoSession | null | undefined, path: string) {

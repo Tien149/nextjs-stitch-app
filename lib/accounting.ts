@@ -176,7 +176,7 @@ export function periodClosingEntryDate(period: string) {
   return new Date(`${period}-28T00:00:00`);
 }
 
-type AccrualScheduleWithAccrual = { id: string; period: string; amount: number; accrual: { code: string; name: string; branchCode: string; categoryCode: string; pnlItemCode: string | null; sourceType: string | null } };
+type AccrualScheduleWithAccrual = { id: string; period: string; amount: number; accrual: { code: string; name: string; branchCode: string; categoryCode: string; pnlItemCode: string | null; departmentCode?: string | null; sourceType: string | null } };
 
 /**
  * Bút toán phân bổ của các kỳ đã "Ghi nhận". Dùng chung cho Đồng bộ ghi sổ và cho chính nút Ghi
@@ -212,7 +212,7 @@ export async function postAccrualScheduleJournals(rows: AccrualScheduleWithAccru
      * 21/09/2026 — tiền thuê mặt bằng GS25 47.021.700 đ của kỳ 08 hiện ở tháng 9).
      * Dùng ngày 28 của chính kỳ đó, cùng quy ước với bút toán khấu hao lúc Đồng bộ ghi sổ.
      */
-    results.push(await postJournalEntry({ entryDate: periodClosingEntryDate(row.period), branchCode: row.accrual.branchCode, sourceType: "ACCRUAL", sourceId: row.id, sourceCode: row.accrual.code, description: `Phân bổ ${row.accrual.name}`, createdBy: actor, lines: [{ accountCode: "6428", debit: row.amount, categoryCode: row.accrual.categoryCode, pnlItemCode: row.accrual.pnlItemCode }, { accountCode: alreadyPaid ? "242" : "335", credit: row.amount }] }));
+    results.push(await postJournalEntry({ entryDate: periodClosingEntryDate(row.period), branchCode: row.accrual.branchCode, sourceType: "ACCRUAL", sourceId: row.id, sourceCode: row.accrual.code, description: `Phân bổ ${row.accrual.name}`, createdBy: actor, lines: [{ accountCode: "6428", debit: row.amount, categoryCode: row.accrual.categoryCode, pnlItemCode: row.accrual.pnlItemCode, departmentCode: row.accrual.departmentCode }, { accountCode: alreadyPaid ? "242" : "335", credit: row.amount }] }));
   }
   return results;
 }

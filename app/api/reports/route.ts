@@ -1,11 +1,14 @@
 import { getRevenueSourceExport } from "@/lib/revenue-source-export";
+import { controlFields } from "@/lib/department-control";
+import { getDepartmentBudgetReport, getDepartmentPnlReport, getDepartmentSetup, saveAllocationRatios } from "@/lib/department-pnl-server";
+import { getCashPlan, saveCashSettings } from "@/lib/cash-plan-server";
 import { NextResponse } from "next/server";
 import { prismaDateRange } from "@/lib/date-range";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
-import { allowedMenuTabs, canViewFinancialDashboard } from "@/lib/auth-demo";
+import { allowedMenuTabs, canPerformMenuAction, canViewFinancialDashboard } from "@/lib/auth-demo";
 import { assertBranchAccess, ensureRevenueComponentCategories, postJournalEntry, requestedBranch } from "@/lib/accounting";
 import { prisma } from "@/lib/prisma";
-import { cashSourceAnchorPeriod, createMoneySourceMatcher, getBalanceSheet, getCashSourceReport, getCashflowForecast, getPnl, getRevenueDayImportRows, getRevenueExplosionCheck, getRevenueImportExport, getRevenueLedger, getRevenueLedgerDetail, getRevenueSettlementReport, getTrend, PNL_UNGROUPED_CODE } from "@/lib/reports";
+import { cashSourceAnchorPeriod, createMoneySourceMatcher, getBalanceSheet, getCashSourceReport, getPnl, getRevenueDayImportRows, getRevenueExplosionCheck, getRevenueImportExport, getRevenueLedger, getRevenueLedgerDetail, getRevenueSettlementReport, getTrend, PNL_UNGROUPED_CODE } from "@/lib/reports";
 import { deleteRevenueImportRows } from "@/lib/import-commit";
 import { cashSourceCheck } from "@/lib/cash-source-check";
 import { getPayrollBudgetReport, getPnlHistoryEditor, getPnlMatrix, getRevenueTrendReport } from "@/lib/report-budget";
@@ -1369,7 +1372,11 @@ export async function GET(request: Request) {
     if (type === "pnl-history") return NextResponse.json(await getPnlHistoryEditor(cleanText(params.get("year")) || period.slice(0, 4), branchCode));
     if (type === "pnl-note") return NextResponse.json({ notes: await getPnlNotes(period.slice(0, 4), branchCode, toPnlNoteKind(params.get("kind"))) });
     if (type === "revenue-trend") return NextResponse.json(await getRevenueTrendReport(period, branchCode, 3));
-    if (type === "cashflow") return NextResponse.json({ period, branchCode, ...(await getCashflowForecast(period, branchCode, cleanText(params.get("scenario")) || "BASE")) });
+    if (type === "cashflow") return NextResponse.json(await getCashPlan(period, branchCode, cleanText(params.get("scenario")) || "BASE"));
+    // Ba tab bộ phận (khách 25/12/2026). Người bị giới hạn phòng ban chỉ nhận số bộ phận của mình.
+    if (type === "department-pnl") return NextResponse.json(await getDepartmentPnlReport(period, branchCode, auth.session));
+    if (type === "department-budget") return NextResponse.json(await getDepartmentBudgetReport(period, branchCode, auth.session));
+    if (type === "department-setup") return NextResponse.json(await getDepartmentSetup(period, branchCode));
     if (type === "balance") return NextResponse.json({ period, branchCode, ...(await getBalanceSheet(period, branchCode)) });
     const currentPnl = getPnl(period, branchCode);
     const [pnl, trend, balance, targets] = await Promise.all([currentPnl, getTrend(period, branchCode, 6, currentPnl), getBalanceSheet(period, branchCode), prisma.reportTarget.findMany({ where: { period, ...(branchCode === "ALL" ? {} : { branchCode }) } })]);
@@ -1775,6 +1782,31 @@ export async function POST(request: Request) {
         metadata: { period, metric, targetValue: result.targetValue, targetMode: result.targetMode, targetPercent: result.targetPercent },
       });
       return NextResponse.json(result);
+    }
+    if (action === "SAVE_ALLOCATION_RATIOS") {
+      if (branchCode === "ALL") businessError("Chọn một cửa hàng cụ thể trước khi khai tỷ lệ phân bổ.");
+      const saved = await saveAllocationRatios({ period, branchCode, rows: body.rows, actor: auth.session.name });
+      await writeAuditLog({ session: auth.session, module: "REPORTS", action, entityType: "DepartmentCostRatio", entityId: `${period}-${branchCode}`, entityCode: `${period}-${branchCode}`, branchCode, metadata: { period, rows: saved } });
+      return NextResponse.json({ ok: true });
+    }
+    if (action === "SET_ITEM_CONTROL") {
+      // Ô này nằm trên Danh mục hạng mục P&L nên cần đúng quyền sửa danh mục.
+      if (!canPerformMenuAction(auth.session, "/settings", "config")) return NextResponse.json({ error: "Bạn không có quyền sửa danh mục hạng mục P&L" }, { status: 403 });
+      const item = await prisma.masterDataItem.findFirst({ where: { type: "PNL_ITEM", code: cleanText(body.itemCode), deletedAt: null } });
+      if (!item) businessError("Không tìm thấy hạng mục P&L.");
+      const control = cleanText(body.control).toUpperCase();
+      const data = controlFields(["KIT", "BAR", "FOH"].includes(control) ? "A" : control, control);
+      await prisma.masterDataItem.update({ where: { id: item.id }, data });
+      await writeAuditLog({ session: auth.session, module: "REPORTS", action, entityType: "MasterDataItem", entityId: item.id, entityCode: item.code, branchCode, metadata: { before: { controlGroup: item.controlGroup, controlDepartment: item.controlDepartment }, after: data } });
+      return NextResponse.json({ ok: true });
+    }
+    if (action === "SAVE_CASH_SETTINGS") {
+      const supplierDays = Math.round(toNumber(body.supplierDays));
+      if (supplierDays < 0 || supplierDays > 180) businessError("Số ngày nợ nhà cung cấp phải từ 0 đến 180.");
+      const settings = { supplierDays, payrollNextMonth: body.payrollNextMonth === true };
+      await saveCashSettings(period.slice(0, 4), branchCode, settings, auth.session.name);
+      await writeAuditLog({ session: auth.session, module: "REPORTS", action, entityType: "ForecastAssumption", entityId: `${period.slice(0, 4)}-${branchCode}`, entityCode: period.slice(0, 4), branchCode, metadata: settings });
+      return NextResponse.json({ ok: true });
     }
     // Tỷ trọng lương chuẩn của từng bộ phận so với doanh thu, khóa theo THÁNG BẮT ĐẦU ÁP DỤNG:
     // có hiệu lực từ kỳ này cho tới khi có bộ mới ở tháng sau (chốt quý xong phân bổ lại quý kế).

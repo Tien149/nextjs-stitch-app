@@ -1,3 +1,4 @@
+import { controlDepartmentOrNull } from "@/lib/department-control";
 import { NextResponse } from "next/server";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
 import { prisma, prismaRaw } from "@/lib/prisma";
@@ -77,7 +78,7 @@ async function loadDebtPrintDocument(code: string, session: Parameters<typeof as
  * (`pnlGroupCode`) vì khoản thu về không thuộc một hạng mục chi phí nào.
  */
 type DebtLineInput = {
-  pnlItemCode: string | null; pnlGroupCode: string | null; amount: number; note: string;
+  pnlItemCode: string | null; pnlGroupCode: string | null; departmentCode: string | null; amount: number; note: string;
   /** Tách thuế GTGT (lib/debt-vat): `amount` = sau thuế; null = khai thẳng số sau thuế. */
   amountBeforeTax: number | null; vatRate: number | null; vatAmount: number | null; taxError?: string;
 };
@@ -94,6 +95,7 @@ function parseDebtLines(body: Record<string, unknown>): DebtLineInput[] {
       return {
         pnlItemCode: cleanText(raw.pnlItemCode).toUpperCase() || null,
         pnlGroupCode: cleanText(raw.pnlGroupCode).toUpperCase() || null,
+        departmentCode: controlDepartmentOrNull(raw.departmentCode),
         amount: tax.ok ? tax.amount : toNumber(raw.amount),
         note: cleanText(raw.note),
         amountBeforeTax: tax.ok ? tax.amountBeforeTax : null,
@@ -106,6 +108,7 @@ function parseDebtLines(body: Record<string, unknown>): DebtLineInput[] {
   return [{
     pnlItemCode: cleanText(body.pnlItemCode).toUpperCase() || null,
     pnlGroupCode: cleanText(body.pnlGroupCode).toUpperCase() || null,
+    departmentCode: controlDepartmentOrNull(body.departmentCode),
     amount: toNumber(body.originalAmount),
     note: "",
     amountBeforeTax: null,
@@ -224,6 +227,7 @@ export async function POST(request: Request) {
       ...line,
       pnlItemCode: isReceivable || isProfitDistribution ? null : line.pnlItemCode,
       pnlGroupCode: isReceivable ? line.pnlGroupCode : null,
+      departmentCode: isReceivable || isProfitDistribution || !line.pnlItemCode ? null : line.departmentCode,
     }));
     const pnlCodes = Array.from(new Set(
       classifiedLines
@@ -279,6 +283,7 @@ export async function POST(request: Request) {
                 dueDate,
                 categoryCode,
                 pnlItemCode: line.pnlItemCode,
+                departmentCode: line.departmentCode,
                 pnlGroupCode: line.pnlGroupCode,
                 originalAmount: line.amount,
                 outstandingAmount: line.amount,
@@ -309,6 +314,7 @@ export async function POST(request: Request) {
                   branchCode,
                   categoryCode: categoryCode || "OPEX",
                   pnlItemCode: record.pnlItemCode,
+                  departmentCode: record.departmentCode,
                   totalAmount: record.originalAmount,
                   actualAmount: record.originalAmount,
                   startPeriod: allocationStartPeriod,
@@ -430,6 +436,7 @@ export async function PATCH(request: Request) {
     const rawPnlGroupCode = body.pnlGroupCode === undefined ? current.pnlGroupCode : cleanText(body.pnlGroupCode).toUpperCase() || null;
     const pnlItemCode = isReceivableDebt || isProfitDistributionDebt(current.sourceType) ? null : rawPnlItemCode;
     const pnlGroupCode = isReceivableDebt ? rawPnlGroupCode : null;
+    const departmentCode = pnlItemCode ? controlDepartmentOrNull(body.departmentCode === undefined ? current.departmentCode : body.departmentCode) : null;
     // Khai trước thuế thì số sau thuế tính lại từ thuế (lib/debt-vat); sửa thẳng số tiền mà
     // không gửi phần thuế thì bỏ phần tách thuế cũ — nó không còn khớp số mới.
     const taxProvided = body.amountBeforeTax !== undefined;
@@ -535,6 +542,7 @@ export async function PATCH(request: Request) {
           categoryCode,
           pnlItemCode,
           pnlGroupCode,
+          departmentCode,
           originalAmount,
           // Chưa phát sinh thanh toán nên dư nợ luôn bằng số tiền gốc.
           outstandingAmount: originalAmount,
@@ -559,6 +567,7 @@ export async function PATCH(request: Request) {
             branchCode: updated.branchCode,
             categoryCode: updated.categoryCode || "OPEX",
             pnlItemCode: updated.pnlItemCode,
+            departmentCode: updated.departmentCode,
             totalAmount: updated.originalAmount,
             actualAmount: updated.originalAmount,
             startPeriod: allocationStartPeriod,
@@ -581,6 +590,10 @@ export async function PATCH(request: Request) {
       } else if (existingAccrual && existingAccrual.name !== updated.description) {
         await tx.accrual.update({ where: { id: existingAccrual.id }, data: { name: updated.description } });
       }
+      // Đổi bộ phận không đụng số tiền từng kỳ nên lịch đã ghi nhận vẫn đổi được.
+      if (!allocationChanged && existingAccrual && (existingAccrual.departmentCode || null) !== departmentCode) {
+        await tx.accrual.update({ where: { id: existingAccrual.id }, data: { departmentCode } });
+      }
       return updated;
     });
 
@@ -601,8 +614,8 @@ export async function PATCH(request: Request) {
       entityCode: debt.code,
       branchCode: debt.branchCode,
       metadata: {
-        before: { debtType: current.debtType, partnerGroup: current.partnerGroup, partnerCode: current.partnerCode, partnerName: current.partnerName, branchCode: current.branchCode, documentDate: current.documentDate, dueDate: current.dueDate, categoryCode: current.categoryCode, pnlItemCode: current.pnlItemCode, pnlGroupCode: current.pnlGroupCode, originalAmount: current.originalAmount, description: current.description },
-        after: { debtType, partnerGroup, partnerCode, partnerName, branchCode, documentDate, dueDate, categoryCode, pnlItemCode, pnlGroupCode, originalAmount, description, allocationMonths: allocationMonths || null, allocationStartPeriod: allocationStartPeriod || null },
+        before: { debtType: current.debtType, partnerGroup: current.partnerGroup, partnerCode: current.partnerCode, partnerName: current.partnerName, branchCode: current.branchCode, documentDate: current.documentDate, dueDate: current.dueDate, categoryCode: current.categoryCode, pnlItemCode: current.pnlItemCode, departmentCode: current.departmentCode, pnlGroupCode: current.pnlGroupCode, originalAmount: current.originalAmount, description: current.description },
+        after: { debtType, partnerGroup, partnerCode, partnerName, branchCode, documentDate, dueDate, categoryCode, pnlItemCode, departmentCode, pnlGroupCode, originalAmount, description, allocationMonths: allocationMonths || null, allocationStartPeriod: allocationStartPeriod || null },
       },
     });
 
