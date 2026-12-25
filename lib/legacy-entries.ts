@@ -137,3 +137,17 @@ export function parseLegacyRows(rows: LegacyRawRow[], branches: Array<{ code: st
   }
   return { entries, errors };
 }
+
+const MAX_COLUMNS = 50;
+/** Ô cuối cùng thật sự có chữ. Vùng khai trong file có thể tới dòng 1.048.576 chỉ vì một ô được định dạng. */
+export function usedEnd(sheet: Record<string, unknown>): { r: number; c: number } | null {
+  let r = -1;
+  let c = 0;
+  for (const [address, cell] of Object.entries(sheet)) {
+    const match = /^([A-Z]+)(\d+)$/.exec(address);
+    if (!match || String((cell as { v?: unknown }).v ?? "").trim() === "") continue;
+    r = Math.max(r, Number(match[2]) - 1);
+    c = Math.max(c, [...match[1]].reduce((sum, char) => sum * 26 + char.charCodeAt(0) - 64, 0) - 1);
+  }
+  return r < 0 ? null : { r, c: Math.min(MAX_COLUMNS - 1, c) };
+}

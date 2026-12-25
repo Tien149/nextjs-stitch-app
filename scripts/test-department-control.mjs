@@ -78,3 +78,11 @@ test("tỷ lệ: kế thừa lần khai gần nhất, tháng trước lần khai
     assert.ok(Math.abs(r.KIT + r.BAR + r.FOH - 1) < 1e-9, name);
   }
 });
+
+test("than đốt là của Bếp, thân thiết / thân thể thì không", () => {
+  const of = (name) => controlOfItem({ code: "X", name }).department;
+  assert.equal(of("CP Than"), "KIT");
+  assert.equal(of("Than hoa nướng"), "KIT");
+  assert.equal(of("CP Chăm sóc khách hàng thân thiết"), "CHUNG");
+  assert.equal(of("Bảo hiểm thân thể".normalize("NFD")), "CHUNG");
+});

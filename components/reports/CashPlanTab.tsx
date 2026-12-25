@@ -85,7 +85,7 @@ export default function CashPlanTab({ data, canConfigure, onSaved }: { data: Cas
   const [open, setOpen] = useState<Partial<Record<CashLineKey, boolean>>>({});
   const [days, setDays] = useState(String(data.settings.supplierDays));
   const [nextMonth, setNextMonth] = useState(data.settings.payrollNextMonth);
-  const [entry, setEntry] = useState({ period: data.period, assumptionType: "OUTFLOW", amount: "", note: "" });
+  const [entry, setEntry] = useState({ period: data.rows.some((row) => row.period === data.period) ? data.period : data.rows[0]?.period || data.period, assumptionType: "OUTFLOW", amount: "", note: "" });
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
 

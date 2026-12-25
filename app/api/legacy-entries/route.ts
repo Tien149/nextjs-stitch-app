@@ -8,7 +8,7 @@ import { apiError, businessError, cleanText } from "@/lib/phase3";
 import { writeAuditLog } from "@/lib/audit-log";
 import { LEGACY_BOOK_MAX_BYTES, legacyBranchScope } from "@/lib/legacy-books";
 import { searchTerms } from "@/lib/legacy-books-search";
-import { LEGACY_COLUMNS, matrixToRows, parseLegacyRows } from "@/lib/legacy-entries";
+import { LEGACY_COLUMNS, matrixToRows, parseLegacyRows, usedEnd } from "@/lib/legacy-entries";
 
 /**
  * API tab "Dữ liệu trước 08/2026" (họp khách 25/12/2026): dữ liệu thu chi cũ theo từng dòng, chỉ tra
@@ -69,7 +69,11 @@ export async function GET(request: Request) {
         where: allowed ? { entries: { some: { branchCode: { in: allowed } } } } : {},
         orderBy: { createdAt: "desc" },
       });
-      return NextResponse.json({ batches });
+      if (!allowed) return NextResponse.json({ batches });
+      // File chung nhiều cửa hàng: người bị giới hạn chỉ thấy số dòng và tổng tiền phần của mình.
+      const own = await prisma.legacyEntry.groupBy({ by: ["batchId"], where: { branchCode: { in: allowed } }, _count: true, _sum: { amountIn: true, amountOut: true } });
+      const ownOf = new Map(own.map((row) => [row.batchId, row]));
+      return NextResponse.json({ batches: batches.map((batch) => ({ ...batch, rowCount: ownOf.get(batch.id)?._count ?? 0, totalIn: ownOf.get(batch.id)?._sum.amountIn ?? 0, totalOut: ownOf.get(batch.id)?._sum.amountOut ?? 0 })) });
     }
 
     const terms = searchTerms(cleanText(params.get("q")));
@@ -110,20 +114,23 @@ export async function POST(request: Request) {
     if (!(file instanceof File)) businessError("Chưa chọn file.");
     if (!/\.(xlsx|xlsm|xls)$/i.test(file.name)) businessError("Chỉ nhận file Excel (.xlsx, .xls, .xlsm).");
     if (file.size > LEGACY_BOOK_MAX_BYTES) businessError("File quá 25 MB, tách nhỏ rồi nạp từng phần.");
+    const tooMany = `File có hơn ${MAX_ROWS.toLocaleString("vi-VN")} dòng, tách nhỏ rồi nạp từng phần.`;
     let matrix: unknown[][] = [];
+    let lastRow = 0;
     try {
       const workbook = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer", cellFormula: false, cellHTML: false });
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const end = sheet?.["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]).e : null;
+      const end = sheet ? usedEnd(sheet) : null;
+      lastRow = end?.r ?? 0;
       // Đọc từ A1 để số dòng báo lỗi đúng bằng số dòng trên Excel.
-      if (end) matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "", blankrows: true, range: { s: { r: 0, c: 0 }, e: end } });
+      if (end && end.r <= MAX_ROWS) matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "", blankrows: true, range: { s: { r: 0, c: 0 }, e: end } });
     } catch {
       businessError("Không đọc được file Excel này.");
     }
+    if (lastRow > MAX_ROWS) businessError(tooMany);
     const { rows, missing } = matrixToRows(matrix);
     if (missing.length > 0) businessError(`Dòng đầu của file thiếu cột: ${missing.join(", ")}. Tải file mẫu rồi chép dữ liệu vào.`);
     if (rows.length === 0) businessError("File không có dòng dữ liệu nào.");
-    if (rows.length > MAX_ROWS) businessError(`File có hơn ${MAX_ROWS.toLocaleString("vi-VN")} dòng, tách nhỏ rồi nạp từng phần.`);
 
     const allowed = legacyBranchScope(auth.session.allowedBranches);
     const branches = (await prisma.masterDataItem.findMany({ where: { type: "BRANCH" }, select: { code: true, name: true } }))

@@ -112,3 +112,13 @@ test("cột vượt / còn và trần mỗi tháng còn lại", () => {
   assert.equal(last.monthlyCap, null);
   assert.equal(last.usage, null);
 });
+
+test("ngân sách toàn hệ thống năm chưa có thực tế: chia theo tỷ lệ các cửa hàng đã khai, không về mặc định", () => {
+  const ratioRows = [["NME", [0.8, 0.1, 0.1]], ["ASA", [0.6, 0.1, 0.3]]].flatMap(([branchCode, r]) => ["KIT", "BAR", "FOH"].map((departmentCode, i) => ({ period: "2026-01", branchCode, departmentCode, metric: "alloc:DIEN", ratio: r[i] })));
+  const all = { ...ctx, ratioRows, branchCode: "ALL" };
+  const plan = [{ monthIndex: 0, branchCode: "ALL", lineKey: "otherOpex", section: "allocated", department: null, itemCode: "DIEN", itemName: "Tiền điện", amount: 200 }];
+  const cols = (data) => ["KIT", "BAR", "FOH"].map((c) => row(data, "allocated").plan[c][0]);
+  assert.deepEqual(cols(buildDepartmentPnl([], plan, all)), [140, 20, 40]);
+  const lastYear = actualCells([entry("otherOpex", 300, { itemCode: "DIEN" }), entry("otherOpex", 100, { itemCode: "DIEN", branchCode: "ASA" })], all);
+  assert.deepEqual(cols(buildDepartmentPnl([], plan, all, lastYear)), [150, 20, 30], "có số năm trước thì theo độ lớn từng cửa hàng");
+});

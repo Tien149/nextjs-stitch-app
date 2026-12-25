@@ -18,9 +18,9 @@ export default function DepartmentSetupTab({ data, canConfigure, canEditItems, o
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   type RatioRow = DepartmentSetup["ratios"][number];
-  const textOf = (row: RatioRow, code: DirectCode) => draft[row.code]?.[code] ?? String(Math.round(row.ratio[code] * 10000) / 100);
+  const textOf = (row: RatioRow, code: DirectCode) => draft[row.code]?.[code] ?? String(Math.round(row.ratio[code] * 1000000) / 10000);
   const numberOf = (row: RatioRow, code: DirectCode) => Number(textOf(row, code).replace(",", ".")) || 0;
-  const totalOf = (row: RatioRow) => Math.round(DIRECT_CODES.reduce((sum, code) => sum + numberOf(row, code), 0) * 100) / 100;
+  const totalOf = (row: RatioRow) => Math.round(DIRECT_CODES.reduce((sum, code) => sum + numberOf(row, code), 0) * 1000) / 1000;
   const invalid = data.ratios.some((row) => totalOf(row) !== 100);
 
   const send = async (body: Record<string, unknown>, done: string) => {
@@ -31,7 +31,7 @@ export default function DepartmentSetupTab({ data, canConfigure, canEditItems, o
       const payload = await response.json();
       if (!response.ok) return setMessage({ text: payload.error || "Không lưu được.", ok: false });
       await onSaved();
-      setDraft({});
+      if (body.action === "SAVE_ALLOCATION_RATIOS") setDraft({});
       setMessage({ text: done, ok: true });
     } catch {
       setMessage({ text: "Mất kết nối, chưa lưu được. Bấm lưu lại lần nữa.", ok: false });

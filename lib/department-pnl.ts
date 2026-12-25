@@ -1,7 +1,7 @@
 import type { PnlLineKey } from "@/lib/reports";
 import type { PnlMatrixEntry } from "@/lib/report-budget";
 import {
-  allocationRatioAt, classifyExpense, CONTROL_DEPARTMENTS, controlLabel, controlOfDepartment, controlOfItem, DIRECT_CODES, splitAmount,
+  ALLOCATION_METRIC_PREFIX, allocationRatioAt, classifyExpense, CONTROL_DEPARTMENTS, controlLabel, controlOfDepartment, controlOfItem, DIRECT_CODES, splitAmount,
   type ControlCode, type ControlItem, type ExpenseSection, type Ratio, type RatioRow,
 } from "@/lib/department-control";
 
@@ -223,24 +223,34 @@ const SECTION_LABELS: ReadonlyArray<{ key: Section; label: string }> = [
   { key: "otherIncome", label: "Thu nhập khác" },
 ];
 
-/** Chia khoản nhóm B: theo tỷ lệ của chính cửa hàng phát sinh; ngân sách toàn hệ thống theo cơ cấu đã chia thực tế. */
-function ratioResolver(actual: Cell[], ctx: DepartmentContext) {
+/**
+ * Chia khoản nhóm B: theo tỷ lệ của chính cửa hàng phát sinh. Ngân sách toàn hệ thống theo cơ cấu đã
+ * chia thực tế (năm nay, chưa có thì năm trước); chưa từng phát sinh thì lấy trung bình các cửa hàng đã khai.
+ */
+function ratioResolver(mix: Cell[], ctx: DepartmentContext) {
   const itemByCode = new Map(ctx.items.map((item) => [item.code, item]));
   const itemOf = (cell: Cell) => itemByCode.get(cell.itemCode) || { code: cell.itemCode, name: cell.itemName };
   const direct = (cell: Cell) => allocationRatioAt(ctx.ratioRows, { period: ctx.months[cell.monthIndex], branchCode: cell.branchCode, item: itemOf(cell) }).ratio;
   const shared = new Map<string, Ratio>();
-  for (const cell of actual) {
+  for (const cell of mix) {
     if (cell.department || cell.amount <= 0) continue;
     const parts = splitAmount(cell.amount, direct(cell));
     const current = shared.get(cell.itemCode) || { KIT: 0, BAR: 0, FOH: 0 };
     for (const code of DIRECT_CODES) current[code] += parts[code];
     shared.set(cell.itemCode, current);
   }
-  return (cell: Cell) => (cell.branchCode === "ALL" ? shared.get(cell.itemCode) : null) || direct(cell);
+  const declared = (cell: Cell): Ratio | null => {
+    const metric = `${ALLOCATION_METRIC_PREFIX}${cell.itemCode}`;
+    const branches = [...new Set(ctx.ratioRows.filter((row) => row.metric === metric).map((row) => row.branchCode))];
+    if (branches.length === 0) return null;
+    const ratios = branches.map((branchCode) => direct({ ...cell, branchCode }));
+    return Object.fromEntries(DIRECT_CODES.map((code) => [code, add(ratios.map((ratio) => ratio[code])) / ratios.length])) as Ratio;
+  };
+  return (cell: Cell) => (cell.branchCode === "ALL" ? shared.get(cell.itemCode) || declared(cell) : null) || direct(cell);
 }
 
-export function buildDepartmentPnl(actual: Cell[], plan: Cell[], ctx: DepartmentContext) {
-  const ratioOf = ratioResolver(actual, ctx);
+export function buildDepartmentPnl(actual: Cell[], plan: Cell[], ctx: DepartmentContext, mix: Cell[] = actual) {
+  const ratioOf = ratioResolver(mix, ctx);
   const sections = new Map(SECTION_LABELS.map(({ key, label }) => [key, { key: key as string, label, subtotal: false, actual: emptySeries(), plan: emptySeries(), items: new Map<string, DepartmentPnlItem>() }]));
   const place = (cell: Cell, side: "actual" | "plan") => {
     const row = sections.get(cell.section)!;

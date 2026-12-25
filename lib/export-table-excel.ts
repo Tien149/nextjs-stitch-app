@@ -44,6 +44,12 @@ export function safeSheetName(name: string): string {
 export function parseVietnameseNumber(text: string): number | null {
   const value = text.trim().replace(/[\s ]/g, "");
   if (!value) return null;
+  // Báo cáo in số âm là "(1.234)", chênh lệch là "+1.234". Số trơn dài có dấu + là số điện thoại, để nguyên chữ.
+  const signed = /^\((\d[\d.,]*)\)$/.exec(value) || /^\+(\d{1,3}(?:[.,].*)?)$/.exec(value);
+  if (signed) {
+    const inner = parseVietnameseNumber(signed[1]);
+    return inner === null ? null : value.startsWith("(") ? -inner : inner;
+  }
   if (!GROUPED_NUMBER.test(value) && !PLAIN_NUMBER.test(value)) return null;
   const parsed = Number(value.replace(/\./g, "").replace(",", "."));
   return Number.isFinite(parsed) ? parsed : null;

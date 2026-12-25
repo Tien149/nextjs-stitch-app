@@ -5,6 +5,7 @@ import { getCashPlan, saveCashSettings } from "@/lib/cash-plan-server";
 import { NextResponse } from "next/server";
 import { prismaDateRange } from "@/lib/date-range";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
+import { allowedDepartmentsOf } from "@/lib/department-scope";
 import { allowedMenuTabs, canPerformMenuAction, canViewFinancialDashboard } from "@/lib/auth-demo";
 import { assertBranchAccess, ensureRevenueComponentCategories, postJournalEntry, requestedBranch } from "@/lib/accounting";
 import { prisma } from "@/lib/prisma";
@@ -1286,6 +1287,10 @@ export async function GET(request: Request) {
     const alsoAllowed = type === "revenue-trend" && permittedTabs?.includes("pnl");
     if (permittedTabs && !alsoAllowed && !permittedTabs.includes(type) && !permittedTabs.includes(containerTab)) {
       return NextResponse.json({ error: "Bạn không có quyền xem báo cáo này" }, { status: 403 });
+    }
+    // Dòng tiền năm dựng từ ngân sách nên có lương và doanh thu cả cửa hàng: phải xem được P&L hoặc Ngân sách.
+    if (type === "cashflow" && (allowedDepartmentsOf(auth.session) || (permittedTabs && !permittedTabs.includes("pnl") && !permittedTabs.includes("budget")))) {
+      return NextResponse.json({ error: "Dòng tiền năm có lương và doanh thu của cả cửa hàng nên cần quyền xem Hoạch định P&L hoặc Ngân sách" }, { status: 403 });
     }
     const dayRange = { from: params.get("from"), to: params.get("to") };
     if (type === "operations") return NextResponse.json(await getOperationsReport(period, branchCode, dayRange));

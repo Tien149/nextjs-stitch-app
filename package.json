@@ -43,6 +43,7 @@
     "test:department-control": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-department-control.mjs",
     "test:department-pnl": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-department-pnl.mjs",
     "test:cash-plan": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-cash-plan.mjs",
+    "test:export-number": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-export-number.mjs",
     "test:legacy-entries": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-legacy-entries.mjs",
     "test:wallet-hints": "node --experimental-strip-types --no-warnings --test scripts/test-bank-statement-wallet-hints.mjs",
     "test:wallet-gross": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-wallet-gross-from-pos.mjs",

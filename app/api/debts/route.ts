@@ -590,8 +590,9 @@ export async function PATCH(request: Request) {
       } else if (existingAccrual && existingAccrual.name !== updated.description) {
         await tx.accrual.update({ where: { id: existingAccrual.id }, data: { name: updated.description } });
       }
+      // Chỉ chạy khi chính công nợ đổi bộ phận, để không ghi đè bộ phận đã chọn riêng ở tab Trích trước.
       // Đổi bộ phận không đụng số tiền từng kỳ nên lịch đã ghi nhận vẫn đổi được.
-      if (!allocationChanged && existingAccrual && (existingAccrual.departmentCode || null) !== departmentCode) {
+      if (!allocationChanged && existingAccrual && (current.departmentCode || null) !== departmentCode) {
         await tx.accrual.update({ where: { id: existingAccrual.id }, data: { departmentCode } });
       }
       return updated;

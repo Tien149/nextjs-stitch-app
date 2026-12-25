@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LEGACY_COLUMNS, matrixToRows, parseLegacyRows } from "../lib/legacy-entries.ts";
+import { LEGACY_COLUMNS, matrixToRows, parseLegacyRows, usedEnd } from "../lib/legacy-entries.ts";
 
 const branches = [{ code: "NME", name: "Nam Mê" }, { code: "ASA", name: "Asahi" }];
 const row = (over = {}) => ({ rowNo: 2, values: { entryDate: "15/07/2025", docNo: "PC01", entryType: "Chi", branchCode: "NME", partnerName: "NCC A", description: "Mua rau", categoryName: "Nguyên liệu", departmentName: "Bếp", moneySource: "Tiền mặt", amountIn: "", amountOut: "1.500.000", note: "", ...over } });
@@ -54,4 +54,11 @@ test("bảng Excel: nhận tiêu đề không phân biệt hoa thường, bỏ d
   assert.equal(rows[0].rowNo, 3);
   assert.equal(rows[0].values.docNo, "PC1");
   assert.deepEqual(matrixToRows([["Ngày", "Diễn giải"]]).missing, ["Cửa hàng", "Tiền thu", "Tiền chi"]);
+});
+
+test("vùng dữ liệu của file: bỏ ô trống ở cuối và cột thừa để không ngốn bộ nhớ", () => {
+  const sheet = { "!ref": "A1:XFD1048576", A1: { v: "Ngày" }, B3: { v: 5 }, C900000: { v: "  " }, D1048576: { t: "z" } };
+  assert.deepEqual(usedEnd(sheet), { r: 2, c: 1 });
+  assert.deepEqual(usedEnd({ A1: { v: 1 }, XFD2: { v: 1 } }), { r: 1, c: 49 });
+  assert.equal(usedEnd({}), null);
 });

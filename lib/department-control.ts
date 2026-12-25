@@ -66,7 +66,9 @@ export function controlOfItem(item: ControlItem): ItemControl {
   const named = namedDepartment(text);
   const auto = (department: ControlCode, controlGroup: ControlGroup): ItemControl => ({ department, group: controlGroup, source: "auto" });
   if (named) return named === "CHUNG" ? auto("CHUNG", "C") : auto(named, "A");
-  if (has(text, "gas", "than", "test mon")) return auto("KIT", "A");
+  // "than" (đốt) khác "thân": so trên tên còn dấu.
+  const charcoal = /(^|[^\p{L}])than(?![\p{L}])/iu.test(item.name.normalize("NFC"));
+  if (charcoal || has(text, "gas", "test mon")) return auto("KIT", "A");
   if (has(text, "da lanh", "da vien", "co2")) return auto("BAR", "A");
   if (has(text, "trang tri", "giat ui")) return auto("FOH", "A");
   if (isRent(text) || isPower(text) || isWater(text) || isMeal(text)) return auto("CHUNG", "B");

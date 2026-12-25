@@ -36,7 +36,7 @@ export async function loadDepartmentFigures(year: string, branchCode: string) {
     mix = mixSource(actual, actualCells(previous, { ...ctx, months: last.months }));
   }
   return {
-    ctx, matrix, actual,
+    ctx, matrix, actual, mix,
     /** Hạn mức: khoản % tính trên doanh thu thực tế, đúng số tab Ngân sách. */
     limit: planCells(matrix.statement, mix, ctx),
     /** Ngân sách chốt: khoản % tính trên doanh thu kế hoạch. */
@@ -62,12 +62,13 @@ const columnsOf = (visible: ControlCode[] | null) => CONTROL_DEPARTMENTS.filter(
 export async function getDepartmentPnlReport(period: string, branchCode: string, session: DemoSession) {
   const visible = await visibleDepartments(session);
   const figures = await loadDepartmentFigures(period.slice(0, 4), branchCode);
-  const { rows } = buildDepartmentPnl(figures.actual, figures.limit, figures.ctx);
+  const { rows } = buildDepartmentPnl(figures.actual, figures.limit, figures.ctx, figures.mix);
   const columns = columnsOf(visible);
   const pick = <T,>(series: Record<ControlCode, T>) => Object.fromEntries(columns.map(({ code }) => [code, series[code]])) as Partial<Record<ControlCode, T>>;
   const itemByCode = new Map(figures.ctx.items.map((item) => [item.code, item]));
   const ratioLabel = (code: string, name: string) => {
-    if (branchCode === "ALL") return null;
+    // Người chỉ thấy bộ phận mình mà biết cả tỷ lệ thì suy ra được tiền thuê của cả nhà hàng.
+    if (branchCode === "ALL" || visible) return null;
     return allocationRatioAt(figures.ctx.ratioRows, { period, branchCode, item: itemByCode.get(code) || { code, name } }).ratio;
   };
   return {
