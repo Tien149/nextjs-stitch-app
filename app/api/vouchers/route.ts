@@ -14,6 +14,7 @@ import { completePendingReconciliation, ReconciliationSyncError, releasePendingR
 import { moneySourceMatchesDocumentChannel, normalizeVoucherDocumentChannel } from "@/lib/voucher-channel";
 import { depositCategoryDirection } from "@/lib/bank-statement-category";
 import { resolvableCategoryCodes } from "@/lib/cashflow-categories";
+import { orderByIds, parsePrintIds } from "@/lib/voucher-print-list";
 
 /** Trạng thái không cho sửa/xoá vì chứng từ đã ghi sổ. */
 
@@ -263,6 +264,33 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: "Bạn chỉ được xem chứng từ do chính mình lập" }, { status: 403 });
       }
       return NextResponse.json(voucher);
+    }
+
+    // In nhiều phiếu trên một bảng (khách 25/12/2026): ?ids=a,b — cùng luật xem như mở từng phiếu.
+    if (searchParams.has("ids")) {
+      const requestedIds = searchParams.get("ids") || "";
+      let printed;
+      try {
+        const ids = parsePrintIds(requestedIds);
+        if (ids.length === 0) return NextResponse.json({ error: "Chưa chọn phiếu để in" }, { status: 400 });
+        printed = orderByIds(await prisma.financialVoucher.findMany({ where: { id: { in: ids }, deletedAt: null } }), ids);
+      } catch (e) {
+        return NextResponse.json({ error: e instanceof Error ? e.message : "Lỗi" }, { status: 400 });
+      }
+      for (const menuHref of new Set(printed.map((voucher) => (voucher.documentChannel === "BANK" ? "/bank-vouchers" : "/vouchers")))) {
+        const auth = requireMenuAccess(request, menuHref);
+        if (!auth.ok) return auth.response;
+        const own = printed.filter((voucher) => (voucher.documentChannel === "BANK" ? "/bank-vouchers" : "/vouchers") === menuHref);
+        try {
+          for (const voucher of own) assertBranchAccess(auth.session, voucher.branchCode);
+        } catch (e) {
+          return NextResponse.json({ error: e instanceof Error ? e.message : "Lỗi" }, { status: 403 });
+        }
+        if (!canViewAllVouchers(auth.session, menuHref) && own.some((voucher) => voucher.createdBy !== auth.session.name)) {
+          return NextResponse.json({ error: "Bạn chỉ được xem chứng từ do chính mình lập" }, { status: 403 });
+        }
+      }
+      return NextResponse.json({ vouchers: printed });
     }
 
     const documentChannel = normalizeVoucherDocumentChannel(searchParams.get("channel"));

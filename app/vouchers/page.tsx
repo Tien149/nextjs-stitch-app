@@ -1031,27 +1031,22 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
   const canBulkDeleteVoucher = (voucher: Voucher) =>
     canDelete && !lockedForChange(voucher);
 
-  // Chỉ cho chọn phiếu có ít nhất một thao tác hàng loạt mà user hiện tại được phép dùng.
-  const selectableVouchers = vouchers.filter((voucher) =>
-    canBulkApproveVoucher(voucher)
-    || canBulkUnapproveVoucher(voucher)
-    || canBulkDeleteVoucher(voucher));
-  const selectableIds = new Set(selectableVouchers.map((voucher) => voucher.id));
+  // Phiếu nào cũng tích được để in (khách 25/12/2026); nút Duyệt / Bỏ duyệt / Xoá tự lọc phiếu hợp lệ.
   const selectedVouchers = vouchers.filter((voucher) => selectedIds.includes(voucher.id));
   const bulkApproveIds = selectedVouchers.filter(canBulkApproveVoucher).map((voucher) => voucher.id);
   const bulkUnapproveIds = selectedVouchers.filter(canBulkUnapproveVoucher).map((voucher) => voucher.id);
   const bulkDeleteIds = selectedVouchers.filter(canBulkDeleteVoucher).map((voucher) => voucher.id);
-  const allSelectableChecked = selectableVouchers.length > 0 && selectableVouchers.every((voucher) => selectedIds.includes(voucher.id));
-  const someSelectableChecked = selectableVouchers.some((voucher) => selectedIds.includes(voucher.id));
+  const allChecked = vouchers.length > 0 && vouchers.every((voucher) => selectedIds.includes(voucher.id));
+  const someChecked = vouchers.some((voucher) => selectedIds.includes(voucher.id));
 
   useEffect(() => {
     if (selectAllRef.current) {
-      selectAllRef.current.indeterminate = someSelectableChecked && !allSelectableChecked;
+      selectAllRef.current.indeterminate = someChecked && !allChecked;
     }
-  }, [allSelectableChecked, someSelectableChecked]);
+  }, [allChecked, someChecked]);
 
   const toggleSelectAll = () => {
-    setSelectedIds(allSelectableChecked ? [] : selectableVouchers.map((voucher) => voucher.id));
+    setSelectedIds(allChecked ? [] : vouchers.map((voucher) => voucher.id));
   };
 
   const toggleSelect = (id: string) => {
@@ -1789,7 +1784,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                 <p className="text-xs text-slate-500 mt-1">
                   {isBankChannel
                     ? "Chứng từ từ sao kê ở trạng thái chờ duyệt; chứng từ lập tay được duyệt ngay."
-                    : "Phiếu tiền mặt được duyệt ngay khi lập. Tích chọn để duyệt, bỏ duyệt hoặc xoá hàng loạt."}
+                    : "Phiếu tiền mặt được duyệt ngay khi lập. Tích chọn để in, duyệt, bỏ duyệt hoặc xoá hàng loạt."}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1798,6 +1793,13 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                     <span className="rounded-lg bg-blue-50 border border-blue-200 px-2.5 py-1.5 text-xs font-bold text-blue-700">
                       Đã chọn {selectedIds.length}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => window.open(`/vouchers/print?ids=${selectedVouchers.map((voucher) => voucher.id).join(",")}`, "_blank", "noopener")}
+                      className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50"
+                    >
+                      In {selectedVouchers.length} phiếu
+                    </button>
                     {canApprove && (
                       <button
                         type="button"
@@ -2045,10 +2047,10 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                       <input
                         ref={selectAllRef}
                         type="checkbox"
-                        title="Chọn tất cả phiếu sửa được"
+                        title="Chọn tất cả phiếu trên trang này"
                         className="h-4 w-4 cursor-pointer accent-blue-600 disabled:cursor-not-allowed"
-                        checked={allSelectableChecked}
-                        disabled={selectableVouchers.length === 0}
+                        checked={allChecked}
+                        disabled={vouchers.length === 0}
                         onChange={toggleSelectAll}
                       />
                     </th>
@@ -2071,8 +2073,6 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                     </tr>
                   ) : vouchers.map((voucher) => {
                     const lockReason = lockedForChange(voucher);
-                    const bulkSelectionDisabledReason = lockReason
-                      || (!selectableIds.has(voucher.id) ? "Bạn không có thao tác hàng loạt phù hợp với chứng từ này" : null);
                     return (
                     <tr key={voucher.id} data-doc-code={voucher.code} className={`transition-colors ${voucher.code === focusCode ? focusRowClass : selectedIds.includes(voucher.id) ? "bg-blue-50/60" : "hover:bg-slate-50/80"}`}>
                       <td className="px-4 py-3.5 align-top">
@@ -2080,8 +2080,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                           type="checkbox"
                           className="mt-1 h-4 w-4 cursor-pointer accent-blue-600 disabled:cursor-not-allowed"
                           checked={selectedIds.includes(voucher.id)}
-                          disabled={Boolean(bulkSelectionDisabledReason)}
-                          title={bulkSelectionDisabledReason || "Chọn chứng từ"}
+                          title="Chọn chứng từ"
                           onChange={() => toggleSelect(voucher.id)}
                         />
                       </td>

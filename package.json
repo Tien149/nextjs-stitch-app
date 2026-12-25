@@ -51,6 +51,8 @@
     "test:production-explosion": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-production-explosion.mjs",
     "test:missing-recipes": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-missing-recipes.mjs",
     "test:inventory-flow-list": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-inventory-flow-list.mjs",
+    "test:voucher-print-list": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-voucher-print-list.mjs",
+    "test:purchase-approve-lines": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-purchase-approve-lines.mjs",
     "test:item-revenue-options": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-item-revenue-options.mjs",
     "test:recipe-validity": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-recipe-validity.mjs",
     "test:stocktake-explanation": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-stocktake-explanation.mjs",
