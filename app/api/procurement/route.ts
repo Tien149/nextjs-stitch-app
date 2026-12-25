@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/custom-client";
-import { randomBytes } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { apiError, businessError, cleanText, toDate, toNumber } from "@/lib/phase3";
@@ -17,6 +17,7 @@ import { scopePayloadByTab } from "@/lib/tab-scope";
 import { conversionRateForUnit, defaultPurchaseUnit, purchaseLineRate, purchaseLineUnit, purchaseUnitOptions, toPurchasePrice, toPurchaseQuantity } from "@/lib/unit-conversion";
 import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { parseVatRate } from "@/lib/inventory-vat";
+import { planApproveLines, type ApproveLineInput } from "@/lib/purchase-approve-lines";
 import { cancelPurchaseReceipt } from "@/lib/purchase-receipt-cancel";
 import { liveOrdersWhere, openRequestLines, syncRequestCompletion } from "@/lib/purchase-request-open-lines";
 import { postOrdersReceive, prepareOrderReceive, type ReceivePlan } from "@/lib/purchase-receive";
@@ -1286,6 +1287,9 @@ export async function PATCH(request: Request) {
        * lúc nhận hàng. PO ra ở trạng thái Đã duyệt để gửi NCC ngay.
        */
       if (pr.status === "REJECTED") businessError(`Yêu cầu mua ${pr.code} đã bị từ chối — chờ người đặt sửa và gửi lại.`);
+      // Màn duyệt mở từ trước mà PR đã bị người khác sửa thì bắt tải lại, không duyệt theo số cũ.
+      const staleMessage = `Yêu cầu mua ${pr.code} vừa được sửa, hãy tải lại.`;
+      if (body.expectedUpdatedAt && new Date(String(body.expectedUpdatedAt)).getTime() !== pr.updatedAt.getTime()) businessError(staleMessage);
       // NCC mặc định của phiếu; từng dòng chọn NCC riêng được (khách 22/10/2026) → mỗi NCC một PO.
       const supplierCode = cleanText(body.supplierCode);
       const supplierName = cleanText(body.supplierName);
@@ -1299,20 +1303,50 @@ export async function PATCH(request: Request) {
       // Chỉ lên PO cho dòng chưa nằm trên PO nào (PR mở lại sau khi huỷ một trong các PO của nó).
       const openLines = await openRequestLines(prisma, requestId, allLines);
       /**
-       * Thu mua sửa SỐ LƯỢNG / ĐVT MUA ngay lúc duyệt (khách 27/11/2026: người đặt chọn nhầm "5 GR"
+       * Thu mua sửa SỐ LƯỢNG / ĐVT MUA / MẶT HÀNG, thêm dòng ngay lúc duyệt (khách 27/11/2026: người đặt chọn nhầm "5 GR"
        * thay vì "5 GÓI"). Số gửi lên theo ĐVT mua; DB vẫn lưu theo ĐVT tồn kho. Dòng PR cũng được sửa
        * theo để PR – PO – nhận hàng khớp nhau; số cũ ghi vào nhật ký.
        */
       const lineEdits: Array<{ item: string; from: string; to: string }> = [];
-      const editInput = new Map<string, { quantity: number; unitCode: string }>();
-      for (const row of (Array.isArray(body.lines) ? body.lines : []) as Array<{ lineId?: unknown; quantity?: unknown; unitCode?: unknown }>) {
+      type ApproveRow = ApproveLineInput & { id: string; price: number };
+      // Dòng thu mua thêm chưa có mã dòng PR — cấp sẵn để PO trỏ về đúng dòng.
+      const rows: ApproveRow[] = ((Array.isArray(body.lines) ? body.lines : []) as Array<Record<string, unknown>>).map((row) => {
+        const price = toNumber(row.unitCost);
+        if (price < 0) businessError("Đơn giá không được âm");
         const lineId = cleanText(row.lineId);
-        if (!lineId || (row.quantity === undefined && row.unitCode === undefined)) continue;
-        editInput.set(lineId, { quantity: row.quantity === undefined ? Number.NaN : toNumber(row.quantity), unitCode: cleanText(row.unitCode) });
+        return {
+          id: lineId || randomUUID(),
+          lineId: lineId || undefined,
+          itemId: cleanText(row.itemId) || undefined,
+          quantity: row.quantity === undefined ? undefined : toNumber(row.quantity),
+          unitCode: cleanText(row.unitCode),
+          supplierCode: cleanText(row.supplierCode),
+          supplierName: cleanText(row.supplierName),
+          note: row.note === undefined ? undefined : cleanText(row.note),
+          price,
+        };
+      });
+      let plan: ReturnType<typeof planApproveLines>;
+      try {
+        plan = planApproveLines(openLines, rows);
+      } catch (planError) {
+        businessError(planError instanceof Error ? planError.message : "Danh sách mặt hàng không hợp lệ");
       }
-      const prLines = openLines.map((line) => {
-        const input = editInput.get(line.id);
-        if (!input) return line;
+      const inputById = new Map(rows.map((row) => [row.id, row]));
+      const swapByLine = new Map(plan.swap.map((entry) => [entry.lineId, entry.itemId]));
+      const noteByLine = new Map(plan.notes.map((entry) => [entry.lineId, entry.note]));
+      const addedRows = rows.filter((row) => !row.lineId);
+      // Đổi / thêm mặt hàng (khách 25/12/2026): người đặt chọn nhầm mã thì thu mua sửa ngay lúc duyệt.
+      const pickedIds = [...swapByLine.values(), ...addedRows.map((row) => row.itemId || "")];
+      const pickedItems = new Map((pickedIds.length === 0 ? [] : await prisma.inventoryItem.findMany({
+        where: { id: { in: pickedIds }, status: "ACTIVE", itemType: { not: "FINISHED" } },
+        include: { unitConversions: { where: { deletedAt: null } } },
+      })).map((item) => [item.id, item]));
+      const pickedItem = (itemId: string) => pickedItems.get(itemId) || businessError("Mặt hàng vừa chọn không tồn tại, đã ngưng dùng hoặc là thành phẩm.");
+      type PrLine = (typeof openLines)[number];
+      const applyEdit = (line: PrLine): PrLine => {
+        const input = inputById.get(line.id);
+        if (!input || (input.quantity === undefined && !input.unitCode)) return line;
         const currentUnit = purchaseLineUnit(line);
         const unitCode = input.unitCode || currentUnit;
         // Giữ ĐVT cũ thì giữ luôn hệ số lúc đặt (danh mục có thể đã đổi hệ số sau đó).
@@ -1320,26 +1354,48 @@ export async function PATCH(request: Request) {
           ? purchaseLineRate(line)
           : conversionRateForUnit(line.item.unit, line.item.unitConversions, unitCode);
         if (rate === null) businessError(`Mặt hàng ${line.item.name} chưa khai ĐVT ${unitCode} ở danh mục mặt hàng.`);
-        const purchaseQuantity = Number.isNaN(input.quantity) ? toPurchaseQuantity(line.quantity, line) : input.quantity;
+        const purchaseQuantity = input.quantity === undefined ? toPurchaseQuantity(line.quantity, line) : input.quantity;
         if (!(purchaseQuantity > 0)) businessError(`Số lượng ${line.item.name} phải lớn hơn 0.`);
         const quantity = Math.round(purchaseQuantity * rate * 1e6) / 1e6;
         const changed = Math.abs(quantity - line.quantity) > 1e-9 || unitCode.toUpperCase() !== currentUnit.toUpperCase();
-        if (!changed) return line;
-        lineEdits.push({ item: `${line.item.code} ${line.item.name}`, from: `${toPurchaseQuantity(line.quantity, line)} ${currentUnit}`, to: `${purchaseQuantity} ${unitCode}` });
-        return { ...line, quantity, unitCode, conversionRate: rate };
+        return changed ? { ...line, quantity, unitCode, conversionRate: rate } : line;
+      };
+      const itemText = (line: PrLine) => `${line.item.code} ${line.item.name}`;
+      const quantityText = (line: PrLine) => `${toPurchaseQuantity(line.quantity, line)} ${purchaseLineUnit(line)}`;
+      /** Giá dự kiến theo ĐVT tồn của dòng đổi / thêm — giá cũ là của mặt hàng khác. */
+      const estimateOf = (line: PrLine) => (inputById.get(line.id)?.price || 0) / purchaseLineRate(line);
+      const keptLines = openLines.map((line) => {
+        const swapTo = swapByLine.get(line.id);
+        let next: PrLine;
+        if (swapTo) {
+          if (!(Number(inputById.get(line.id)?.quantity) > 0)) businessError(`Nhập số lượng cho ${pickedItem(swapTo).name}.`);
+          next = applyEdit({ ...line, itemId: swapTo, item: pickedItem(swapTo), unitCode: null, conversionRate: 1 });
+          next = { ...next, estimatedUnitCost: estimateOf(next) };
+        } else {
+          next = applyEdit(line);
+        }
+        if (next !== line) lineEdits.push({ item: itemText(line), from: quantityText(line), to: `${swapTo ? `${itemText(next)}: ` : ""}${quantityText(next)}` });
+        return noteByLine.has(line.id) ? { ...next, note: noteByLine.get(line.id) ?? null } : next;
       });
+      const addedLines = addedRows.map((row) => {
+        const item = pickedItem(row.itemId || "");
+        if (!(Number(row.quantity) > 0)) businessError(`Nhập số lượng cho ${item.name}.`);
+        const line = applyEdit({
+          id: row.id, requestId, itemId: item.id, item, quantity: 0, estimatedUnitCost: 0, unitCode: null, conversionRate: 1,
+          supplierCode: row.supplierCode || null, supplierName: row.supplierName || null, imageUrl: null, note: row.note || null,
+        });
+        lineEdits.push({ item: itemText(line), from: "(thu mua thêm)", to: quantityText(line) });
+        return { ...line, estimatedUnitCost: estimateOf(line) };
+      });
+      // Dòng đổi mã giữ hình người đặt đã chụp; mặt hàng bắt buộc hình mà chưa có thì báo như lúc tạo PR.
+      await assertImageRequirement([...keptLines.filter((line) => swapByLine.has(line.id)), ...addedLines].map((line) => ({ itemId: line.itemId, imageUrl: line.imageUrl || "" })));
+      const prLines = [...keptLines, ...addedLines];
       if (prLines.length === 0) businessError(`Yêu cầu mua ${pr.code} đã lên PO hết các dòng (${liveOrders.map((order) => order.code).join(", ")}).`);
       // Giá gửi lên theo ĐVT đặt của dòng PR (đ/KG...) → quy về ĐVT tồn như mọi chỗ khác.
-      const lineInput = new Map<string, { price: number; supplierCode: string; supplierName: string }>();
-      for (const row of (Array.isArray(body.lines) ? body.lines : []) as Array<{ lineId?: unknown; unitCost?: unknown; supplierCode?: unknown; supplierName?: unknown }>) {
-        const price = toNumber(row.unitCost);
-        if (price < 0) businessError("Đơn giá không được âm");
-        if (cleanText(row.lineId)) lineInput.set(cleanText(row.lineId), { price, supplierCode: cleanText(row.supplierCode), supplierName: cleanText(row.supplierName) });
-      }
       // Gom dòng theo NCC: dòng không chọn riêng đi theo NCC của phiếu.
       const groups = new Map<string, { supplierCode: string; supplierName: string; lines: Prisma.PurchaseOrderLineUncheckedCreateWithoutOrderInput[] }>();
       for (const line of prLines) {
-        const input = lineInput.get(line.id);
+        const input = inputById.get(line.id);
         const lineSupplier = input?.supplierCode || supplierCode;
         const lineSupplierName = (input?.supplierCode ? input.supplierName : supplierName) || lineSupplier;
         if (!lineSupplier) businessError(`Chọn nhà cung cấp cho ${line.item.name}.`);
@@ -1350,11 +1406,28 @@ export async function PATCH(request: Request) {
       }
       const now = new Date();
       const orders = await prisma.$transaction(async (tx) => {
-        for (const line of prLines) {
+        // Giữ chỗ PR trước: hai người cùng bấm duyệt (hoặc vừa có người sửa) thì chỉ một người qua được.
+        const claimed = await tx.purchaseRequest.updateMany({
+          where: { id: requestId, status: pr.status, updatedAt: pr.updatedAt },
+          data: { status: "ORDERED", approvedBy: auth.session.name, approvedAt: now, rejectReason: null },
+        });
+        if (claimed.count !== 1) businessError(staleMessage);
+        for (const line of keptLines) {
           const original = openLines.find((candidate) => candidate.id === line.id);
           if (original && original !== line) {
-            await tx.purchaseRequestLine.update({ where: { id: line.id }, data: { quantity: line.quantity, unitCode: line.unitCode, conversionRate: line.conversionRate } });
+            await tx.purchaseRequestLine.update({
+              where: { id: line.id },
+              data: { itemId: line.itemId, quantity: line.quantity, estimatedUnitCost: line.estimatedUnitCost, unitCode: line.unitCode, conversionRate: line.conversionRate, note: line.note },
+            });
           }
+        }
+        if (addedLines.length > 0) {
+          await tx.purchaseRequestLine.createMany({
+            data: addedLines.map((line) => ({
+              id: line.id, requestId, itemId: line.itemId, quantity: line.quantity, estimatedUnitCost: line.estimatedUnitCost, unitCode: line.unitCode,
+              conversionRate: line.conversionRate, supplierCode: line.supplierCode, supplierName: line.supplierName, note: line.note,
+            })),
+          });
         }
         const created = [];
         for (const group of groups.values()) {
@@ -1370,7 +1443,6 @@ export async function PATCH(request: Request) {
             },
           }));
         }
-        await tx.purchaseRequest.update({ where: { id: requestId }, data: { status: "ORDERED", approvedBy: auth.session.name, approvedAt: now, rejectReason: null } });
         return created;
       });
       await writeAuditLog({

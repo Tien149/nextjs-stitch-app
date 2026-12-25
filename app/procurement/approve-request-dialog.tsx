@@ -5,11 +5,11 @@ import { PartnerPicker, type CreatedPartner } from "@/components/PartnerPicker";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { QuantityInput } from "@/components/QuantityInput";
 import { money, quantity as qty } from "@/lib/format-number";
-import { purchaseLineRate, purchaseLineUnit, receiveUnitOptions, toPurchasePrice, toPurchaseQuantity, type PurchaseUnitLine, type UnitConversionLike } from "@/lib/unit-conversion";
+import { purchaseLineRate, purchaseLineUnit, receiveUnitOptions, toPurchasePrice, toPurchaseQuantity, defaultPurchaseUnit, purchaseUnitOptions, type PurchaseUnitLine, type UnitConversionLike } from "@/lib/unit-conversion";
 
-type ApproveLine = PurchaseUnitLine & { id: string; itemId: string; quantity: number; supplierCode?: string | null; supplierName?: string | null; note?: string | null; item: { code: string; name: string; unit: string } };
+type ApproveLine = PurchaseUnitLine & { id: string; itemId: string; quantity: number; supplierCode?: string | null; supplierName?: string | null; note?: string | null; imageUrl?: string | null; item: { code: string; name: string; unit: string } };
 type ApproveQuote = { supplierCode: string; supplierName: string; isSelected: boolean; lines: Array<PurchaseUnitLine & { itemId: string; unitCost: number }> };
-export type ApprovableRequest = { id: string; code: string; branchCode: string; reason: string; warehouseCode?: string | null; supplierCode?: string | null; supplierName?: string | null; lines: ApproveLine[]; quotes: ApproveQuote[] };
+export type ApprovableRequest = { id: string; code: string; updatedAt: string; branchCode: string; reason: string; warehouseCode?: string | null; supplierCode?: string | null; supplierName?: string | null; lines: ApproveLine[]; quotes: ApproveQuote[] };
 type ActivePriceRow = { itemId: string; supplierCode: string; supplierName: string; stockUnitPrice: number; unitPrice: number; unitCode: string; priceListCode: string };
 /** Tổng tiền PR theo từng NCC (bảng giá đang hiệu lực + báo giá trên PR) để thu mua so sánh lúc duyệt. */
 type SupplierCompare = { supplierCode: string; supplierName: string; total: number; covered: number; source: string };
@@ -19,7 +19,7 @@ type LineOffer = { supplierCode: string; supplierName: string; price: number; so
 type LineSupplier = { code: string; name: string };
 /** Số lượng / ĐVT mua thu mua sửa lúc duyệt (khách 27/11/2026) — số theo ĐVT mua, rate = hệ số về ĐVT tồn. */
 type LineEdit = { quantity: string; unitCode: string; rate: number };
-export type ApproveItemUnits = { id: string; unit: string; unitConversions?: UnitConversionLike[] | null };
+export type ApproveItemUnits = { id: string; code: string; name: string; unit: string; requiresImage?: boolean; unitConversions?: UnitConversionLike[] | null };
 
 /**
  * Thu mua duyệt PR → lên PO luôn (khách 21/10/2026). CHƯA CÓ GIÁ VẪN DUYỆT ĐƯỢC — để trống, giá
@@ -28,6 +28,9 @@ export type ApproveItemUnits = { id: string; unit: string; unitConversions?: Uni
  * Từ 22/10/2026 mỗi DÒNG chọn NCC riêng (mẫu đặt hàng của một NCC nhưng vài món lấy NCC khác):
  * dòng nào có NCC rẻ hơn thì gợi ý ngay trên dòng đó; duyệt xong tự tách mỗi NCC một PO. NCC ở
  * đầu phiếu là NCC mặc định — đổi thì áp cho mọi dòng.
+ *
+ * Từ 25/12/2026 đổi được MẶT HÀNG (người đặt chọn nhầm mã), thêm dòng và sửa ghi chú ngay tại đây —
+ * lib/purchase-approve-lines.ts kiểm tra ở máy chủ.
  */
 export function ApproveRequestDialog({
   request,
@@ -66,21 +69,30 @@ export function ApproveRequestDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Mặc định = đúng số & ĐVT người đặt; thu mua sửa thì PR và PO đi theo số mới.
+  /** Dòng đang duyệt: dòng PR (có thể đã đổi mặt hàng) + dòng thu mua thêm (id bắt đầu bằng "new-"). */
+  const [rows, setRows] = useState<ApproveLine[]>(request.lines);
+  const [notes, setNotes] = useState<Record<string, string>>(() => Object.fromEntries(request.lines.map((line) => [line.id, line.note || ""])));
   const [edits, setEdits] = useState<Record<string, LineEdit>>(() => Object.fromEntries(request.lines.map((line) => [
     line.id,
     { quantity: String(toPurchaseQuantity(line.quantity, line)), unitCode: purchaseLineUnit(line), rate: purchaseLineRate(line) },
   ])));
   const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   /** Dòng PR sau khi áp số lượng / ĐVT thu mua sửa — mọi phép tính giá, tổng tiền dùng dòng này. */
-  const lines = useMemo<ApproveLine[]>(() => request.lines.map((line) => {
+  const lines = useMemo<ApproveLine[]>(() => rows.map((line) => {
     const edit = edits[line.id];
     if (!edit) return line;
     return { ...line, unitCode: edit.unitCode, conversionRate: edit.rate, quantity: (Number(edit.quantity) || 0) * edit.rate };
-  }), [request.lines, edits]);
+  }), [rows, edits]);
   /** Số & ĐVT người đặt ghi trên PR (để hiện "PR: 5 GR" cạnh ô đã sửa). */
   const originalOf = (lineId: string) => {
     const line = request.lines.find((candidate) => candidate.id === lineId);
     return line ? { quantity: toPurchaseQuantity(line.quantity, line), unit: purchaseLineUnit(line) } : null;
+  };
+  const isAdded = (lineId: string) => lineId.startsWith("new-");
+  /** Mặt hàng người đặt chọn, khi thu mua đã đổi sang mã khác. */
+  const swappedFrom = (line: ApproveLine) => {
+    const original = request.lines.find((candidate) => candidate.id === line.id);
+    return original && original.itemId !== line.itemId ? original.item : null;
   };
   const isEdited = (lineId: string) => {
     const edit = edits[lineId];
@@ -164,6 +176,41 @@ export function ApproveRequestDialog({
     setPriceSource((current) => ({ ...current, [line.id]: offer?.source || "" }));
   };
 
+  /** Gán mặt hàng cho một dòng (đổi mã hoặc dòng mới): ĐVT, NCC và giá lấy lại theo mặt hàng đó. */
+  const setLineItem = (lineId: string, itemId: string) => {
+    const item = itemById.get(itemId);
+    if (!item) return;
+    const original = request.lines.find((candidate) => candidate.id === lineId);
+    // Chọn lại đúng mặt hàng của PR thì trả nguyên ĐVT người đặt.
+    const back = original?.itemId === itemId ? original : null;
+    const currentUnit = edits[lineId]?.unitCode;
+    // Giữ ĐVT đang chọn nếu mặt hàng mới cũng khai ĐVT đó (5 KG vẫn là 5 KG), không thì ĐVT mua mặc định.
+    const same = currentUnit ? purchaseUnitOptions(item.unit, item.unitConversions).find((option) => option.unitCode.toUpperCase() === currentUnit.toUpperCase()) : undefined;
+    const unit = back ? { unitCode: purchaseLineUnit(back), conversionRate: purchaseLineRate(back) } : same || defaultPurchaseUnit(item.unit, item.unitConversions);
+    const next: ApproveLine = {
+      ...(back || { id: lineId, note: null, imageUrl: original?.imageUrl }),
+      itemId, item: back?.item || { code: item.code, name: item.name, unit: item.unit },
+      unitCode: unit.unitCode, conversionRate: unit.conversionRate, quantity: 0,
+    };
+    setRows((current) => (current.some((line) => line.id === lineId) ? current.map((line) => (line.id === lineId ? next : line)) : [...current, next]));
+    setEdits((current) => ({ ...current, [lineId]: { quantity: current[lineId]?.quantity ?? "", unitCode: unit.unitCode, rate: unit.conversionRate } }));
+    const offers = offersFor(next);
+    const wanted = lineSupplier[lineId]?.code ? lineSupplier[lineId] : supplier;
+    const offer = offers.find((candidate) => candidate.supplierCode === wanted.code) || offers[0];
+    setLineSupplier((current) => ({ ...current, [lineId]: offer ? { code: offer.supplierCode, name: offer.supplierName } : wanted }));
+    setPrices((current) => ({ ...current, [lineId]: offer ? String(offer.price) : "" }));
+    setPriceSource((current) => ({ ...current, [lineId]: offer?.source || "" }));
+  };
+  const addLine = (itemId: string) => {
+    if (!itemId) return;
+    setLineItem(`new-${itemId}-${rows.length}`, itemId);
+  };
+  const usedItems = new Set(rows.map((line) => line.itemId));
+  /** Mặt hàng chọn được: chưa có trên phiếu, và mặt hàng bắt buộc hình thì dòng phải có hình sẵn. */
+  const itemOptions = (line?: ApproveLine): Option[] => items
+    .filter((item) => item.id === line?.itemId || (!usedItems.has(item.id) && (!item.requiresImage || Boolean(line?.imageUrl))))
+    .map((item) => ({ value: item.id, label: `${item.name} (${item.code})`, subLabel: item.unit }));
+
   const pickCheapestEachLine = () => assign(lines.flatMap((line) => {
     const cheapest = offersByLine.get(line.id)?.[0];
     return cheapest ? [{ lineId: line.id, supplier: { code: cheapest.supplierCode, name: cheapest.supplierName } }] : [];
@@ -224,11 +271,13 @@ export function ApproveRequestDialog({
         body: JSON.stringify({
           action: "APPROVE_REQUEST",
           requestId: request.id,
+          expectedUpdatedAt: request.updatedAt,
           supplierCode: supplier.code,
           supplierName: supplier.name,
           warehouseCode,
           lines: lines.map((line) => ({
-            lineId: line.id,
+            ...(isAdded(line.id) ? { itemId: line.itemId } : { lineId: line.id, ...(swappedFrom(line) ? { itemId: line.itemId } : {}) }),
+            note: notes[line.id] ?? "",
             unitCost: Number(prices[line.id] || 0),
             // Số lượng / ĐVT mua theo bản thu mua đã sửa (máy chủ quy về ĐVT tồn, sửa luôn dòng PR).
             quantity: Number(edits[line.id]?.quantity) || 0,
@@ -258,7 +307,7 @@ export function ApproveRequestDialog({
         <div className="p-5 border-b border-slate-200 flex items-start justify-between gap-3">
           <div>
             <h3 className="font-bold text-slate-900">Duyệt {request.code} → lên PO</h3>
-            <p className="text-sm text-slate-500 mt-1">{request.reason}. Mỗi dòng chọn được NCC riêng — duyệt xong tự tách mỗi NCC một PO. Chưa có giá vẫn duyệt được. Số lượng / ĐVT mua sai thì sửa thẳng trên dòng — PR và PO đi theo số mới.</p>
+            <p className="text-sm text-slate-500 mt-1">{request.reason}. Mỗi dòng chọn được NCC riêng — duyệt xong tự tách mỗi NCC một PO. Chưa có giá vẫn duyệt được. Sai mặt hàng, số lượng hay ĐVT mua thì sửa thẳng trên dòng, thiếu thì thêm ở cuối bảng — PR và PO đi theo bản đã sửa.</p>
             {existingOrders.length > 0 && (
               <p className="text-sm text-amber-700 mt-1">Duyệt lại {request.lines.length} dòng của PO đã huỷ — các dòng đang nằm trên {existingOrders.join(", ")} giữ nguyên.</p>
             )}
@@ -333,16 +382,36 @@ export function ApproveRequestDialog({
                   const edited = isEdited(line.id);
                   const original = originalOf(line.id);
                   // ĐVT PR lúc đặt đứng đầu (giữ hệ số lúc đặt), sau đó các ĐVT khai ở danh mục mặt hàng.
-                  const originalLine = request.lines.find((candidate) => candidate.id === line.id) || line;
+                  const swapped = swappedFrom(line);
+                  const sameItemLine = swapped || isAdded(line.id) ? null : request.lines.find((candidate) => candidate.id === line.id);
+                  const originalLine = sameItemLine || line;
                   const catalog = itemById.get(line.itemId);
-                  const unitOptions = (catalog ? receiveUnitOptions(originalLine, catalog) : [{ unitCode: purchaseLineUnit(originalLine), label: purchaseLineUnit(originalLine), conversionRate: purchaseLineRate(originalLine) }])
+                  const unitOptions = (catalog && !sameItemLine ? purchaseUnitOptions(catalog.unit, catalog.unitConversions) : catalog ? receiveUnitOptions(originalLine, catalog) : [{ unitCode: purchaseLineUnit(originalLine), label: purchaseLineUnit(originalLine), conversionRate: purchaseLineRate(originalLine) }])
                     .map((option, index) => (index === 0 ? { ...option, label: option.label.replace(" · ĐVT đặt", " · theo PR") } : option));
                   return (
                     <tr key={line.id} className="border-t border-slate-100 align-top">
-                      <td className="px-3 py-2 min-w-[180px]">
-                        <b className="text-slate-800">{line.item.name}</b>
-                        <small className="block text-slate-500">{line.item.code}{priceSource[line.id] ? ` · ${priceSource[line.id]}` : ""}</small>
-                        {line.note && <small className="block text-amber-700">Ghi chú: {line.note}</small>}
+                      <td className="px-3 py-2 min-w-[240px]">
+                        <SearchableSelect
+                          value={line.itemId}
+                          onChange={(itemId) => { if (itemId && itemId !== line.itemId) setLineItem(line.id, itemId); }}
+                          options={catalog ? itemOptions(line) : [{ value: line.itemId, label: `${line.item.name} (${line.item.code})`, subLabel: line.item.unit }, ...itemOptions(line)]}
+                          placeholder="-- Chọn mặt hàng --"
+                          searchPlaceholder="Gõ tên hoặc mã mặt hàng..."
+                        />
+                        {swapped && <small className="mt-1 block text-amber-700">Người đặt chọn: {swapped.name} ({swapped.code})</small>}
+                        {isAdded(line.id) && (
+                          <small className="mt-1 flex items-center gap-2 text-amber-700">Thu mua thêm
+                            <button type="button" onClick={() => setRows((current) => current.filter((row) => row.id !== line.id))} className="font-bold text-rose-700 hover:underline">Bỏ dòng</button>
+                          </small>
+                        )}
+                        {priceSource[line.id] && <small className="mt-1 block text-slate-500">{priceSource[line.id]}</small>}
+                        <input
+                          className="control !mt-1 w-full !py-1 text-xs"
+                          value={notes[line.id] ?? ""}
+                          onChange={(event) => setNotes((current) => ({ ...current, [line.id]: event.target.value }))}
+                          placeholder="Ghi chú (NCC thấy trên phiếu)"
+                          aria-label={`Ghi chú ${line.item.name}`}
+                        />
                         {cheaper && (
                           <button type="button" className="mt-1 rounded bg-emerald-50 px-1.5 py-0.5 text-left text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
                             onClick={() => assign([{ lineId: line.id, supplier: { code: cheaper.supplierCode, name: cheaper.supplierName } }])}>
@@ -357,7 +426,7 @@ export function ApproveRequestDialog({
                           className={`control !mt-0 w-24 text-right tabular-nums ${edited ? "!border-amber-400 !bg-amber-50" : ""}`}
                           ariaLabel={`Số lượng ${line.item.name}`}
                         />
-                        {edited && original && <small className="block mt-0.5 text-[11px] text-amber-700 whitespace-nowrap">PR: {qty(original.quantity)} {original.unit}</small>}
+                        {edited && original && !swapped && <small className="block mt-0.5 text-[11px] text-amber-700 whitespace-nowrap">PR: {qty(original.quantity)} {original.unit}</small>}
                       </td>
                       <td className="px-3 py-2">
                         <select
@@ -404,6 +473,13 @@ export function ApproveRequestDialog({
                 })}
               </tbody>
               <tfoot className="bg-slate-50 font-bold">
+                <tr className="border-t border-slate-200 bg-white font-normal">
+                  <td className="px-3 py-2" colSpan={6}>
+                    <div className="max-w-sm">
+                      <SearchableSelect value="" onChange={addLine} options={itemOptions()} placeholder="+ Thêm mặt hàng" searchPlaceholder="Gõ tên hoặc mã mặt hàng..." />
+                    </div>
+                  </td>
+                </tr>
                 <tr>
                   <td className="px-3 py-2" colSpan={5}>Tạm tính{unpriced > 0 ? ` (${unpriced} dòng chưa có giá)` : ""}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{money(Math.round(total))} đ</td>
