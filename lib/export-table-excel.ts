@@ -35,6 +35,11 @@ export function toFileSlug(text: string): string {
   return slug || "bang_du_lieu";
 }
 
+/** Excel cấm : \\ / ? * [ ] trong tên sheet và giới hạn 31 ký tự. */
+export function safeSheetName(name: string): string {
+  return name.replace(/[:\\/?*[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 31).trim() || "Du lieu";
+}
+
 /** "1.234.567" -> 1234567. Trả null khi không phải số để giữ nguyên chuỗi gốc. */
 export function parseVietnameseNumber(text: string): number | null {
   const value = text.trim().replace(/[\s ]/g, "");
@@ -162,7 +167,7 @@ export async function exportTableToExcel(table: HTMLTableElement, options: Expor
   }));
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, (options.sheetName || "Dữ liệu").slice(0, 31));
+  XLSX.utils.book_append_sheet(workbook, sheet, safeSheetName(options.sheetName || "Dữ liệu"));
   XLSX.writeFile(workbook, `${options.fileName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
   return dataRowCount;
 }
@@ -183,7 +188,7 @@ export async function exportRowsToExcel(
     wch: Math.min(46, Math.max(12, column.length + 2, ...rows.slice(0, 200).map((row) => String(row[column] ?? "").length + 2))),
   }));
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, sheet, (options.sheetName || "Dữ liệu").slice(0, 31));
+  XLSX.utils.book_append_sheet(workbook, sheet, safeSheetName(options.sheetName || "Dữ liệu"));
   XLSX.writeFile(workbook, `${options.fileName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
   return rows.length;
 }

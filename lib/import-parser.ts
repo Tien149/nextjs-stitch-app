@@ -79,7 +79,7 @@ function readSourceCells(sheet: SheetRows, rowIndex: number, row: Array<unknown>
   return cells;
 }
 
-function parseNumber(value: unknown) {
+export function parseNumber(value: unknown) {
   if (value === null || value === undefined || value === "") return 0;
   if (typeof value === "number") return Number.isFinite(value) ? value : Number.NaN;
 

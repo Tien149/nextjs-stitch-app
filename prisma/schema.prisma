@@ -416,6 +416,7 @@ model RevenueImportRow {
 
   importBatch ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
   sourceLines RevenueImportSourceLine[]
+  areaSplits  RevenueAreaSplit[]
 
   deletedAt DateTime?
   deletedBy String?
@@ -447,6 +448,21 @@ model RevenueImportSourceLine {
 
   @@index([revenueRowId])
   @@index([importBatchId, rowNumber])
+}
+
+/// Tiền của từng khu vực / bàn trong một dòng doanh thu POS (họp khách 25/12/2026), ghi đúng như
+/// file lúc nạp. Chỉ dùng cho báo cáo Doanh thu theo khu vực, không vào sổ. Xem lib/revenue-area.ts.
+model RevenueAreaSplit {
+  id           String @id @default(uuid())
+  revenueRowId String
+  /// Trống = file không ghi khu / bàn.
+  areaName     String
+  tableName    String
+  netAmount    Float
+
+  revenueRow RevenueImportRow @relation(fields: [revenueRowId], references: [id], onDelete: Cascade)
+
+  @@index([revenueRowId])
 }
 
 model FinancialVoucher {

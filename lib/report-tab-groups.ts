@@ -16,7 +16,7 @@ export type ReportTabGroup = { id: string; label: string; icon: string; tabs: st
 export const REPORT_TAB_GROUPS: ReportTabGroup[] = [
   { id: "operations", label: "Vận hành", icon: "speed", tabs: ["dashboard", "operations"] },
   { id: "budget", label: "Ngân sách", icon: "account_balance", tabs: ["budget", "payroll-budget"] },
-  { id: "revenue", label: "Báo cáo doanh thu", icon: "point_of_sale", tabs: ["revenue-ledger", "sales-analysis"] },
+  { id: "revenue", label: "Báo cáo doanh thu", icon: "point_of_sale", tabs: ["revenue-ledger", "sales-analysis", "revenue-area"] },
   { id: "pnl", label: "P&L", icon: "query_stats", tabs: ["pnl", "daily-pnl", "yoy"] },
   { id: "finance", label: "Báo cáo tài chính", icon: "balance", tabs: ["balance", "legacy-books"] },
 ];

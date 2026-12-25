@@ -85,6 +85,8 @@ const tabs = [
   { type: "BRANCH", label: "Cửa hàng", icon: "storefront", hint: "1.1 - Đơn vị vận hành" },
   { type: "DEPARTMENT", label: "Phòng ban", icon: "groups", hint: "1.1 - Bộ phận nội bộ" },
   { type: "WAREHOUSE", label: "Kho hàng", icon: "warehouse", hint: "1.1 - Địa điểm lưu kho" },
+  { type: "SALES_AREA", label: "Khu vực", icon: "deck", hint: "1.1 - Khu vực phục vụ của cửa hàng" },
+  { type: "SALES_TABLE", label: "Bàn", icon: "table_restaurant", hint: "1.1 - Bàn thuộc khu vực nào" },
   { type: "PARTNER", label: "Đối tác", icon: "handshake", hint: "1.1 - Khách hàng, NCC, Đối tác" },
   { type: "MONEY_SOURCE", label: "Nguồn tiền", icon: "account_balance_wallet", hint: "1.1 - Quỹ/Ngân hàng/Ví" },
   { type: "PNL_GROUP", label: "Nhóm hạng mục P&L", icon: "account_tree", hint: "1.2 - Nhóm lớn trên báo cáo P&L" },
@@ -149,6 +151,8 @@ const codePlaceholders: Record<string, string> = {
   BRANCH: "VD: HCM_STORE",
   DEPARTMENT: "VD: KE_TOAN",
   WAREHOUSE: "VD: KHO_TONG",
+  SALES_AREA: "VD: NME_A",
+  SALES_TABLE: "VD: NME_A01",
   PARTNER: "VD: NCC_001",
   MONEY_SOURCE: "VD: VCB_01",
   REVENUE_EXPENSE_CATEGORY: "VD: CHIPHI_OPEX",
@@ -166,6 +170,8 @@ const namePlaceholders: Record<string, string> = {
   BRANCH: "VD: Cửa hàng Hồ Chí Minh",
   DEPARTMENT: "VD: Phòng Kế toán",
   WAREHOUSE: "VD: Kho tổng miền Nam",
+  SALES_AREA: "VD: Khu A (ghi giống cột Khu vực của file POS)",
+  SALES_TABLE: "VD: Bàn 1 (ghi giống cột Bàn của file POS)",
   PARTNER: "VD: Công ty TNHH Nam Mới",
   MONEY_SOURCE: "VD: Ngân hàng VCB - 0123456789",
   REVENUE_EXPENSE_CATEGORY: "VD: Chi phí thuê mặt bằng",
@@ -469,6 +475,12 @@ export default function SettingsPage() {
     [allItems, form.group, form.type],
   );
 
+  /** Khu vực và Bàn: form chỉ cần cửa hàng (và khu vực), không có ô Nhóm / Loại. */
+  const isSalesPlace = activeType === "SALES_AREA" || activeType === "SALES_TABLE";
+  const salesAreaOptions = allItems.filter(
+    (item) => item.type === "SALES_AREA" && item.branch === form.branch && (item.status === "ACTIVE" || item.code === form.subGroup),
+  );
+
   /** Hạng mục P&L chọn làm hạng mục lương của phòng ban, gom theo nhóm P&L cha (nhóm lương lên đầu). */
   const departmentPayrollItemOptions = useMemo(() => {
     const groups = new Map(allItems.filter((item) => item.type === "PNL_GROUP").map((item) => [item.code, item]));
@@ -597,7 +609,7 @@ export default function SettingsPage() {
       code: item.code,
       name: item.name,
       group: normalizeGroupValue(item.type, item.group),
-      subGroup: parentTypeOf[item.type] || item.type === "INVENTORY_ITEM_GROUP" || item.type === "DEPARTMENT" ? item.subGroup || "" : "",
+      subGroup: parentTypeOf[item.type] || item.type === "INVENTORY_ITEM_GROUP" || item.type === "DEPARTMENT" || item.type === "SALES_TABLE" ? item.subGroup || "" : "",
       partnerType: normalizeGroupValue("PARTNER", item.partnerType || item.group),
       partnerGroup: item.partnerGroup || "EXTERNAL",
       branch: item.branch || "",
@@ -1064,7 +1076,8 @@ export default function SettingsPage() {
                     </button>
                   )}
 
-                  <ImportLauncher tabIds={["master-data"]} masterType={activeType} label="Import" compact onClosed={() => void loadItems()} />
+                  {/* Khu vực / Bàn chưa có mẫu import Excel, chỉ thêm tay. */}
+                  {!isSalesPlace && <ImportLauncher tabIds={["master-data"]} masterType={activeType} label="Import" compact onClosed={() => void loadItems()} />}
 
                   <button
                     onClick={() => void exportDanhMuc()}
@@ -1295,6 +1308,12 @@ export default function SettingsPage() {
                                 {allItems.find((row) => row.type === parentTypeOf[item.type] && row.code === item.subGroup)?.name || item.subGroup}
                               </p>
                             )}
+                            {item.subGroup && item.type === "SALES_TABLE" && (
+                              <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                                <span className="material-symbols-outlined text-[13px] text-slate-300">deck</span>
+                                {allItems.find((row) => row.type === "SALES_AREA" && row.code === item.subGroup)?.name || item.subGroup}
+                              </p>
+                            )}
                             {item.subGroup && item.type === "DEPARTMENT" && (
                               <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-slate-600">
                                 <span className="material-symbols-outlined text-[13px] text-slate-300">payments</span>
@@ -1483,7 +1502,7 @@ export default function SettingsPage() {
               </label>
 
               <div className="grid grid-cols-2 gap-4">
-                <label className="text-xs font-bold text-slate-700 block">
+                <label className={`text-xs font-bold text-slate-700 block ${isSalesPlace ? "hidden" : ""}`}>
                   {activeType === "REVENUE_EXPENSE_CATEGORY" ? "Loại Thu/Chi" : "Nhóm / Loại"}
                   {activeType === "PARTNER" ? (
                     <select
@@ -1658,6 +1677,44 @@ export default function SettingsPage() {
                       <option value="EXTERNAL">EXTERNAL (Bên ngoài)</option>
                       <option value="INTERNAL">INTERNAL (Nội bộ)</option>
                     </select>
+                  </label>
+                )}
+
+                {isSalesPlace && (
+                  <label className="text-xs font-bold text-slate-700 block">
+                    Cửa hàng *
+                    <select
+                      value={form.branch}
+                      onChange={(event) => setForm((value) => ({ ...value, branch: event.target.value, subGroup: "" }))}
+                      className="mt-1.5 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition cursor-pointer"
+                      required
+                    >
+                      <option value="">-- Chọn cửa hàng --</option>
+                      {dynamicStores.map((store) => (
+                        <option key={store.code} value={store.code}>{store.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {activeType === "SALES_TABLE" && (
+                  <label className="text-xs font-bold text-slate-700 block">
+                    Khu vực *
+                    <select
+                      value={form.subGroup}
+                      onChange={(event) => setForm((value) => ({ ...value, subGroup: event.target.value }))}
+                      disabled={!form.branch}
+                      className="mt-1.5 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
+                      required
+                    >
+                      <option value="">
+                        {!form.branch ? "-- Chọn cửa hàng trước --" : salesAreaOptions.length === 0 ? "-- Cửa hàng này chưa khai khu vực --" : "-- Chọn khu vực --"}
+                      </option>
+                      {salesAreaOptions.map((area) => (
+                        <option key={area.code} value={area.code}>{area.name}</option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block text-[11px] font-medium text-slate-500">Khai khu vực ở tab “Khu vực” trước.</span>
                   </label>
                 )}
 

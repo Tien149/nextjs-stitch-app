@@ -7,6 +7,7 @@ import { ensureDefaultAccounts } from "@/lib/accounting";
 import { INVENTORY_ITEM_UPDATE_TEMPLATE, isMasterDataImportType, normalizeHeader, type ImportType } from "@/lib/import-templates";
 import { normalizeGoodsGroup } from "@/lib/goods-group";
 import { parseImportDate, sourceLinesOf, type ParsedImportRow } from "@/lib/import-parser";
+import { areaSplitsOf } from "@/lib/revenue-area";
 import { withVietnamTime } from "@/lib/import-date";
 import { latestKnownUnitCost, normalizeStockTransactionType, postInventoryTransaction } from "@/lib/inventory-stock";
 import { parseVatRate } from "@/lib/inventory-vat";
@@ -435,16 +436,21 @@ export async function commitImport(input: CommitInput) {
     // phân bổ hợp lệ, còn giao dịch đã tồn tại sẽ được bỏ qua thay vì rollback cả batch.
 
     if (input.importType === "REVENUE_POS") {
-      const duplicateKeys = await Promise.all(input.rows.map((row) => tx.revenueImportRow.findUnique({
-        where: {
-          branchCode_saleDate_externalRef: {
-            branchCode: asText(row.values.branch_code),
-            saleDate: asDate(row.values.sale_date),
-            externalRef: asText(row.values.external_ref),
+      // Hỏi từng lô 5.000 dòng: Prisma dồn các findUnique cùng lúc thành MỘT câu (3 tham số mỗi dòng),
+      // quá 32.767 tham số là Postgres từ chối — file trên ~10.900 dòng gộp từng không nạp được.
+      const duplicateKeys: Array<{ id: string } | null> = [];
+      for (let start = 0; start < input.rows.length; start += 5000) {
+        duplicateKeys.push(...await Promise.all(input.rows.slice(start, start + 5000).map((row) => tx.revenueImportRow.findUnique({
+          where: {
+            branchCode_saleDate_externalRef: {
+              branchCode: asText(row.values.branch_code),
+              saleDate: asDate(row.values.sale_date),
+              externalRef: asText(row.values.external_ref),
+            },
           },
-        },
-        select: { id: true },
-      })));
+          select: { id: true },
+        }))));
+      }
       // Nói rõ TRÙNG NGÀY NÀO: từ khi xoá được doanh thu theo ngày, ca hay gặp nhất là nạp lại
       // nguyên file cả tháng trong khi chỉ một ngày vừa bị xoá — người dùng phải biết ngay là
       // cần cắt file lại còn đúng ngày đó chứ không phải đi rollback cả lô.
@@ -1265,6 +1271,8 @@ export async function commitImport(input: CommitInput) {
       const nonInventoryGroups = await loadNonInventoryRevenueGroups(tx as unknown as Prisma.TransactionClient);
       // Dòng gốc của file (mỗi dòng file một bản ghi, đúng thứ tự) — xuất lại y như lúc nạp.
       const sourceLines: Array<{ importBatchId: string; revenueRowId: string; rowNumber: number; cellsJson: string }> = [];
+      // Tiền theo khu vực / bàn của từng dòng — báo cáo Doanh thu theo khu vực.
+      const areaSplits: Array<{ revenueRowId: string; areaName: string; tableName: string; netAmount: number }> = [];
       for (const row of input.rows) {
         const productCode = asText(row.values.product_code).toUpperCase();
         const productQuantity = asNumber(row.values.product_quantity);
@@ -1308,6 +1316,9 @@ export async function commitImport(input: CommitInput) {
             departmentCode: resolveRevenueDepartment({ productCode, revenueSource }),
           },
         });
+        for (const split of areaSplitsOf(input.sourceHeaders || [], sourceLinesOf(row), input.mapping.net_amount)) {
+          areaSplits.push({ revenueRowId: revenueRow.id, ...split });
+        }
         for (const line of sourceLinesOf(row)) {
           sourceLines.push({ importBatchId: batch.id, revenueRowId: revenueRow.id, rowNumber: line.rowNumber, cellsJson: JSON.stringify(line.cells) });
         }
@@ -1342,6 +1353,9 @@ export async function commitImport(input: CommitInput) {
       }
       for (let start = 0; start < sourceLines.length; start += 2000) {
         await tx.revenueImportSourceLine.createMany({ data: sourceLines.slice(start, start + 2000) });
+      }
+      for (let start = 0; start < areaSplits.length; start += 2000) {
+        await tx.revenueAreaSplit.createMany({ data: areaSplits.slice(start, start + 2000) });
       }
     }
 

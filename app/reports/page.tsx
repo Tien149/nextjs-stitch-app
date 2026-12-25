@@ -27,6 +27,8 @@ import BudgetTab, { type BudgetData } from "@/components/reports/BudgetTab";
 import FinancialPlanningWorkspace from "@/components/reports/planning/FinancialPlanningWorkspace";
 import RevenueTrendTab from "@/components/reports/RevenueTrendTab";
 import SalesAnalysisTab from "@/components/reports/SalesAnalysisTab";
+import RevenueAreaTab from "@/components/reports/RevenueAreaTab";
+import type { RevenueAreaReport } from "@/lib/revenue-area-server";
 import type { SalesAnalysisData } from "@/lib/sales-analysis-server";
 import DailyPnlTab from "@/components/reports/DailyPnlTab";
 import LegacyBooksTab from "@/components/reports/LegacyBooksTab";
@@ -263,7 +265,7 @@ type RevenueLedgerData = {
 type ActivityLog = { id: string; time: string; module: string; action: string; actor: string; branchCode: string; code: string; note: string };
 type AccountingPeriodStatus = { period: string; branchCode: string; status: string; closedBy: string | null; closedAt: string | null; reopenedBy: string | null; reopenedAt: string | null; reason: string | null };
 type ActivityData = { accountingPeriod: AccountingPeriodStatus; periods: AccountingPeriodStatus[]; logs: ActivityLog[] };
-type ReportData = DashboardData | PnlData | YoyData | CashflowData | BalanceData | OperationsData | BudgetData | DailyCashData | ActivityData | CashSourceData | RevenueSettlementData | RevenueLedgerData | SalesAnalysisData | DailyPnlData;
+type ReportData = RevenueAreaReport | DashboardData | PnlData | YoyData | CashflowData | BalanceData | OperationsData | BudgetData | DailyCashData | ActivityData | CashSourceData | RevenueSettlementData | RevenueLedgerData | SalesAnalysisData | DailyPnlData;
 type CashDepositDenomination = { denomination: number; quantity: string };
 type CashDepositForm = { depositTargetType: "PKT" | "CO"; fromMoneySourceCode: string; toMoneySourceCode: string; denominations: CashDepositDenomination[] };
 
@@ -548,6 +550,7 @@ export default function ReportsPage() {
   const settlement = active === "revenue-settlement" && data && typeof data === "object" && "rows" in data && "totals" in data && !("income" in data) ? (data as RevenueSettlementData) : null;
   const ledger = active === "revenue-ledger" && data && typeof data === "object" && "rows" in data && "channels" in data ? (data as RevenueLedgerData) : null;
   const salesAnalysis = active === "sales-analysis" && data && typeof data === "object" && "cells" in data && "names" in data ? (data as SalesAnalysisData) : null;
+  const revenueArea = active === "revenue-area" && data && typeof data === "object" && "columns" in data && "years" in data ? (data as RevenueAreaReport) : null;
   const dailyPnl = active === "daily-pnl" && data && typeof data === "object" && "rows" in data && "days" in data && "month" in data ? (data as DailyPnlData) : null;
   const payrollBudget = active === "payroll-budget" && data && typeof data === "object" && "standard" in data && "headcount" in data ? (data as unknown as PayrollBudgetData) : null;
 
@@ -1379,6 +1382,7 @@ export default function ReportsPage() {
       )}
 
       {!tabLoading && dailyPnl && <DailyPnlTab data={dailyPnl} />}
+      {!tabLoading && revenueArea && <RevenueAreaTab data={revenueArea} />}
       {!tabLoading && salesAnalysis && <SalesAnalysisTab key={`${salesAnalysis.period}|${salesAnalysis.branchCode}|${JSON.stringify(salesAnalysis.shiftConfigs || {})}`} data={salesAnalysis} canConfigure={canConfigure} />}
 
       {!tabLoading && ledger && ledgerArmed && <RevenueLedgerPanel data={ledger} branchCode={branchCode} moneySources={moneySources} canEdit={canEditRevenueRow} canDelete={canDeleteRevenueRow} onSaved={() => void loadData()} />}

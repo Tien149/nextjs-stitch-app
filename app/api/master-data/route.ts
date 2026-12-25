@@ -450,7 +450,7 @@ export async function GET(request: Request) {
       }
     } else if (type === "BRANCH" && !canAccessAllBranches) {
       branchScopeFilters.push({ code: { in: sessionBranches } });
-    } else if (type && ["WAREHOUSE", "DEPARTMENT"].includes(type) && allowedBranches.length === 1) {
+    } else if (type && ["WAREHOUSE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"].includes(type) && allowedBranches.length === 1) {
       branchScopeFilters.push({
         OR: [{ branch: allowedBranches[0] }, { branch: "ALL" }, { branch: null }],
       });
@@ -495,9 +495,21 @@ export async function GET(request: Request) {
  * Riêng INVENTORY_ITEM_GROUP: subGroup lưu NHÓM KHO tương ứng của phân nhóm
  * (khớp với cột group của kho ở từng cửa hàng, ví dụ BEP / BAR / FOH).
  * Riêng DEPARTMENT: subGroup lưu mã HẠNG MỤC P&L lương của bộ phận — lương của bộ phận lên
- * đúng hạng mục đó trên P&L (createPayrollItemResolver ở lib/reports.ts). */
+ * đúng hạng mục đó trên P&L (createPayrollItemResolver ở lib/reports.ts).
+ * Riêng SALES_TABLE (bàn): subGroup lưu mã KHU VỰC của bàn. */
 function typeSupportsSubGroup(type: string) {
-  return type === "PNL_ITEM" || type === "INVENTORY_ITEM_GROUP" || type === "DEPARTMENT";
+  return type === "PNL_ITEM" || type === "INVENTORY_ITEM_GROUP" || type === "DEPARTMENT" || type === "SALES_TABLE";
+}
+
+/** Bàn phải thuộc một khu vực có thật của cùng cửa hàng — báo cáo Doanh thu theo khu vực dựa vào đó. */
+async function validateSalesTable(type: string, subGroup: string | null, branch: string | null) {
+  if (type !== "SALES_TABLE") return;
+  if (!subGroup) throw new Error("Khu vực của bàn là bắt buộc. Khai khu vực trước, rồi khai bàn.");
+  const area = await prisma.masterDataItem.findFirst({ where: { type: "SALES_AREA", code: subGroup } });
+  if (!area) throw new Error(`Khu vực "${subGroup}" không tồn tại trong danh mục Khu vực.`);
+  if ((area.branch || "").toUpperCase() !== (branch || "").toUpperCase()) {
+    throw new Error(`Khu vực "${area.name}" không thuộc cửa hàng đã chọn.`);
+  }
 }
 
 /** Hạng mục lương gắn cho phòng ban phải là một Hạng mục P&L có thật. */
@@ -516,9 +528,9 @@ async function validateMasterData(type: string, group: string | null, branch: st
       throw new Error("Nhóm đối tượng bắt buộc là EXTERNAL hoặc INTERNAL.");
     }
   }
-  if (type === "WAREHOUSE") {
+  if (type === "WAREHOUSE" || type === "SALES_AREA" || type === "SALES_TABLE") {
     if (!branch) {
-      throw new Error("Cửa hàng của kho là bắt buộc.");
+      throw new Error(`Cửa hàng của ${type === "WAREHOUSE" ? "kho" : type === "SALES_AREA" ? "khu vực" : "bàn"} là bắt buộc.`);
     }
     const branchExists = await prisma.masterDataItem.findFirst({
       where: { type: "BRANCH", code: branch.toUpperCase() }
@@ -684,7 +696,8 @@ export async function POST(request: Request) {
       settlementBankCode = await normalizeSettlementBankCode(type, group, body.settlementBankCode);
       await validateMasterData(type, partnerType || group, branch, partnerGroup);
       await validateDepartmentPayrollItem(type, subGroup);
-      if (branch && ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT"].includes(type)) {
+      await validateSalesTable(type, subGroup, branch);
+      if (branch && ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"].includes(type)) {
         assertBranchAccess(auth.session, branch);
       }
     } catch (e) {
@@ -794,7 +807,8 @@ export async function PATCH(request: Request) {
       }
       await validateMasterData(current.type, partnerType || group, branch, partnerGroup);
       await validateDepartmentPayrollItem(current.type, body.subGroup !== undefined ? subGroup : null);
-      if (branch && ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT"].includes(current.type)) {
+      await validateSalesTable(current.type, subGroup, branch);
+      if (branch && ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"].includes(current.type)) {
         assertBranchAccess(auth.session, branch);
       }
     } catch (e) {
@@ -807,6 +821,8 @@ export async function PATCH(request: Request) {
       ? "đổi mã"
       : current.type === "MONEY_SOURCE" && branch !== current.branch
         ? "đổi cửa hàng"
+        : current.type === "SALES_AREA" && branch !== current.branch
+          ? "đổi cửa hàng"
         : current.type === "MONEY_SOURCE" && group !== current.group
           ? "đổi phân loại"
           : current.type === "PNL_ITEM" && group !== current.group
@@ -862,6 +878,8 @@ const TYPE_LABELS: Record<string, string> = {
   BRANCH: "Cửa hàng",
   DEPARTMENT: "Phòng ban",
   WAREHOUSE: "Kho hàng",
+  SALES_AREA: "Khu vực",
+  SALES_TABLE: "Bàn",
   PARTNER: "Đối tác",
   MONEY_SOURCE: "Nguồn tiền",
   PNL_GROUP: "Nhóm hạng mục P&L",
@@ -886,10 +904,13 @@ function typeLabel(type: string) {
  */
 function dependentFilter(item: { type: string; code: string }): Record<string, unknown> | null {
   if (item.type === "BRANCH") {
-    return { type: { in: ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT"] }, branch: item.code };
+    return { type: { in: ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"] }, branch: item.code };
   }
   if (item.type === "DOCUMENT_TYPE") {
     return { type: "DOCUMENT_NUMBER_RULE", group: item.code };
+  }
+  if (item.type === "SALES_AREA") {
+    return { type: "SALES_TABLE", subGroup: item.code };
   }
   if (item.type === "PNL_GROUP") {
     return { type: "PNL_ITEM", subGroup: item.code };

@@ -383,6 +383,7 @@ export const moduleTabs: Record<string, Array<{ id: string; label: string }>> = 
     { id: "payroll-budget", label: "Ngân sách nhân sự" },
     { id: "revenue-ledger", label: "Sổ doanh thu" },
     { id: "sales-analysis", label: "DT theo ca & món" },
+    { id: "revenue-area", label: "Theo khu vực" },
     { id: "pnl", label: "Hoạch định P&L" },
     { id: "daily-pnl", label: "Báo cáo theo ngày" },
     { id: "yoy", label: "Biến động YoY" },
@@ -490,7 +491,7 @@ export function allowedSubTabs(session: DemoSession | null | undefined, path: st
 
 /** Biểu tượng hiển thị của từng tab, tách khỏi khai báo quyền để giữ moduleTabs gọn. */
 export const moduleTabIcons: Record<string, string> = {
-  dashboard: "dashboard", operations: "fact_check", budget: "price_check", "payroll-budget": "groups", "daily-cash": "receipt", "cash-source": "savings", "revenue-ledger": "point_of_sale", "sales-analysis": "restaurant_menu", "revenue-settlement": "rule",
+  dashboard: "dashboard", operations: "fact_check", budget: "price_check", "payroll-budget": "groups", "daily-cash": "receipt", "cash-source": "savings", "revenue-ledger": "point_of_sale", "sales-analysis": "restaurant_menu", "revenue-area": "table_restaurant", "revenue-settlement": "rule",
   activity: "history", pnl: "finance", "daily-pnl": "calendar_view_day", yoy: "query_stats", cashflow: "timeline", balance: "account_balance", "legacy-books": "folder_zip",
   cashbook: "account_balance_wallet", accruals: "calendar_month", expenses: "payments", closing: "lock",
   requests: "assignment", quotes: "compare_arrows", "price-lists": "sell", orders: "local_shipping", templates: "playlist_add_check",
@@ -555,7 +556,7 @@ const MODULE_TAB_FAMILIES: Record<string, Record<string, string[]>> = {
   // Báo cáo Doanh thu theo ca & món (20/11/2026) đọc cùng dòng import với Sổ doanh thu — ai xem
   // được Sổ doanh thu thì xem được báo cáo này, khỏi phải tick lại cho từng vai trò.
   // Báo cáo theo ngày (23/11/2026) đọc số P&L tháng — ai xem được Hoạch định P&L thì xem được.
-  "/reports": { "revenue-ledger": ["sales-analysis"], pnl: ["daily-pnl"] },
+  "/reports": { "revenue-ledger": ["sales-analysis", "revenue-area"], pnl: ["daily-pnl"] },
 };
 
 export function allowedMenuTabs(session: DemoSession | null | undefined, path: string) {
