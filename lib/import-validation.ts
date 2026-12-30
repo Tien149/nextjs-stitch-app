@@ -1,3 +1,4 @@
+import { hasAllBranches } from "@/lib/branch-scope";
 import { claimedGrossOf } from "@/lib/wallet-claimed-gross";
 import { prisma, prismaRaw } from "@/lib/prisma";
 import { EQUITY_OPENING_TYPES, isEquityOpeningType, openingAmountAllowsNegative } from "@/lib/balance-sheet";
@@ -609,6 +610,9 @@ function validateBom(
     if (!branchCodes.includes(branchCode)) branchCodes.push(branchCode);
   }
   row.values.branch_code = branchCodes.join(",");
+  if (branchCodes.length === 0 && row.errors.length === 0 && !hasAllBranches(session)) {
+    addError(row, "Định lượng dùng chung (bỏ trống cột Cửa hàng) áp cho mọi cửa hàng nên cần quyền Tất cả cửa hàng — điền mã cửa hàng của bạn vào cột Cửa hàng");
+  }
   const productCode = text(row.values.product_code).toUpperCase();
   const ingredientCode = text(row.values.ingredient_code).toUpperCase();
   row.values.product_code = productCode;

@@ -1,3 +1,4 @@
+import { hasAllBranches } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { forbidden, requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
@@ -33,6 +34,8 @@ export async function GET(request: Request) {
   try {
     const auth = requireMenuAccess(request, menuHref);
     if (!auth.ok) return auth.response;
+    // API cũ không lọc theo cửa hàng (màn hình đã dùng /api/imports) — chỉ mở cho quyền tất cả cửa hàng.
+    if (!hasAllBranches(auth.session)) return forbidden("Cần quyền Tất cả cửa hàng");
     if (auth.session.role === "Kế toán công nợ") return forbidden("Không có quyền truy cập Import Bảng lương");
     const { searchParams } = new URL(request.url);
     if (searchParams.get("template") === "1") return payrollTemplateResponse();
@@ -61,6 +64,8 @@ export async function POST(request: Request) {
   try {
     const auth = requireMenuAction(request, menuHref, "create");
     if (!auth.ok) return auth.response;
+    // API cũ không lọc theo cửa hàng (màn hình đã dùng /api/imports) — chỉ mở cho quyền tất cả cửa hàng.
+    if (!hasAllBranches(auth.session)) return forbidden("Cần quyền Tất cả cửa hàng");
     if (auth.session.role === "Kế toán công nợ") return forbidden("Không có quyền Import Bảng lương");
     const mode = new URL(request.url).searchParams.get("mode") || "preview";
     const formData = await request.formData();

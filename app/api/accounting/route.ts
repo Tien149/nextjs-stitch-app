@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prismaDateRange } from "@/lib/date-range";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
-import { ensureDefaultAccounts, periodBounds, postJournalEntry, requestedBranch, syncAccountingPeriod } from "@/lib/accounting";
+import { ensureDefaultAccounts, periodBounds, postJournalEntry, assertBranchAccess, requestedBranch, syncAccountingPeriod } from "@/lib/accounting";
 import { prisma } from "@/lib/prisma";
 import { apiError, assertPeriodOpen, businessError, cleanText, normalizePeriod, toDate, toNumber } from "@/lib/phase3";
 import { moneySourceAccountCode, moneySourceMatchesBranch } from "@/lib/money-sources";
@@ -137,11 +137,13 @@ export async function POST(request: Request) {
       const period = normalizePeriod(body.period);
       if (!period) businessError("Kỳ đồng bộ phải có dạng YYYY-MM");
       const branchCode = requestedBranch(auth.session, cleanText(body.branchCode) || "ALL");
+      assertBranchAccess(auth.session, branchCode);
       return NextResponse.json(await syncAccountingPeriod(period, branchCode, auth.session.name));
     }
     if (action === "CREATE_MANUAL") {
       const entryDate = toDate(body.entryDate);
       const branchCode = requestedBranch(auth.session, cleanText(body.branchCode));
+      assertBranchAccess(auth.session, branchCode);
       const description = cleanText(body.description) || "Bút toán điều chỉnh";
       // `postJournalEntry` gặp kỳ khoá thì trả "SKIPPED_LOCKED" và đi tiếp — đúng cho nút Đồng
       // bộ ghi sổ hàng loạt, nhưng ở đây là người dùng lập tay một bút toán: im lặng bỏ qua
@@ -173,6 +175,7 @@ export async function POST(request: Request) {
      */
     if (action === "UPDATE_MANUAL") {
       const entry = await findManualEntry(cleanText(body.entryId) || cleanText(body.id));
+      assertBranchAccess(auth.session, entry.branchCode);
       const branchCode = requestedBranch(auth.session, cleanText(body.branchCode) || entry.branchCode);
       const entryDate = body.entryDate === undefined ? entry.entryDate : toDate(body.entryDate);
       const description = cleanText(body.description) || entry.description;
@@ -205,6 +208,7 @@ export async function POST(request: Request) {
     /** Xoá bút toán tay. Xoá mềm nên vẫn lấy lại được từ Thùng rác nếu bấm nhầm. */
     if (action === "DELETE_MANUAL") {
       const entry = await findManualEntry(cleanText(body.entryId) || cleanText(body.id));
+      assertBranchAccess(auth.session, entry.branchCode);
       await assertPeriodOpen({ date: entry.entryDate, branchCode: entry.branchCode }, "xoá bút toán tay");
       await prisma.journalEntry.delete({ where: { id: entry.id } });
       await writeAuditLog({ session: auth.session, module: menuHref, action: "DELETE_MANUAL", entityType: "JournalEntry", entityId: entry.id, entityCode: entry.code, branchCode: entry.branchCode, metadata: { description: entry.description, lines: entry.lines.map((line) => ({ account: line.account.code, debit: line.debit, credit: line.credit })) } });

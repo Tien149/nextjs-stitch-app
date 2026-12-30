@@ -1,3 +1,4 @@
+import { hasAllBranches } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import { forbidden, requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
 import { commitImport, isUniqueConstraintError } from "@/lib/import-commit";
@@ -17,6 +18,8 @@ export async function GET(request: Request) {
   try {
     const auth = requireMenuAccess(request, menuHref);
     if (!auth.ok) return auth.response;
+    // API cũ không lọc theo cửa hàng (màn hình đã dùng /api/imports) — chỉ mở cho quyền tất cả cửa hàng.
+    if (!hasAllBranches(auth.session)) return forbidden("Cần quyền Tất cả cửa hàng");
     if (auth.session.role === "Kế toán công nợ") return forbidden("Không có quyền truy cập Import Doanh thu");
 
     const { searchParams } = new URL(request.url);
@@ -52,6 +55,8 @@ export async function POST(request: Request) {
   try {
     const auth = requireMenuAction(request, menuHref, "create");
     if (!auth.ok) return auth.response;
+    // API cũ không lọc theo cửa hàng (màn hình đã dùng /api/imports) — chỉ mở cho quyền tất cả cửa hàng.
+    if (!hasAllBranches(auth.session)) return forbidden("Cần quyền Tất cả cửa hàng");
     if (auth.session.role === "Kế toán công nợ") return forbidden("Không có quyền Import Doanh thu");
 
     const { searchParams } = new URL(request.url);

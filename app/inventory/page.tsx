@@ -8,7 +8,8 @@ import { useFilterDraft } from "@/lib/use-applied-filters";
 import { FilterApplyButton } from "@/components/FilterApplyButton";
 import { DateInput, DateTimeInput, DateWithTimeInput, MonthInput } from "@/components/DateInput";
 import { ModuleFrame, ModuleTabs } from "@/components/ModuleFrame";
-import { storeLabel, visibleStoreOptions } from "@/lib/branch-labels";
+import type { DemoSession } from "@/lib/auth-demo";
+import { hasFullBranchAccess, storeLabel, visibleStoreOptions } from "@/lib/branch-labels";
 import { exportRowsToExcel } from "@/lib/export-table-excel";
 import { isTransferDestination } from "@/lib/warehouse-scope";
 import { movementTypeLabel } from "@/lib/inventory-movement-labels";
@@ -99,6 +100,8 @@ type PendingSales = {
     items: Array<{ itemCode: string; itemName: string; unit: string; quantity: number }>;
   }>;
 };
+/** Cửa hàng mặc định của form định lượng: tài khoản giới hạn khai cho cửa hàng mình, quyền ALL mặc định bản dùng chung. */
+const ownRecipeBranches = (user: DemoSession | null) => (hasFullBranchAccess(user) ? [] : visibleStoreOptions(user).map((option) => option.code));
 type Warehouse = { id: string; code: string; name: string; branch: string | null; group?: string | null };
 type Partner = { code: string; name: string; group: string | null; status: string };
 type MovementByType = Record<string, { inbound: number; outbound: number; inboundValue?: number; outboundValue?: number }>;
@@ -622,6 +625,15 @@ export default function InventoryPage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [user]);
+
+  // Tài khoản giới hạn không khai được bản dùng chung: chọn sẵn cửa hàng của mình. Chạy lại khi dữ liệu
+  // về vì danh sách cửa hàng có thể tới sau phiên đăng nhập.
+  useEffect(() => {
+    const own = ownRecipeBranches(user);
+    if (own.length === 0) return;
+    const timer = window.setTimeout(() => setRecipeBranchCodes((current) => (current.length > 0 ? current : own)), 0);
+    return () => window.clearTimeout(timer);
+  }, [user, data]);
 
   /** Tab nhỏ trong màn Danh sách mặt hàng: danh mục hay ĐVT quy đổi (khách 23/11/2026). */
   const [itemsView, setItemsView] = useState<"list" | "units">("list");
@@ -2246,7 +2258,8 @@ export default function InventoryPage() {
       // Sao chép ra phiên bản mới thì không mang ngày ngưng của bản cũ theo.
       stoppedFrom: mode === "edit" && recipe.stoppedFrom ? vnDay(recipe.stoppedFrom) : "",
     }));
-    setRecipeBranchCodes(branchCodes);
+    // Sao chép bản dùng chung bằng tài khoản giới hạn cửa hàng: thành bản riêng của cửa hàng mình.
+    setRecipeBranchCodes(mode === "copy" && branchCodes.length === 0 ? ownRecipeBranches(user) : branchCodes);
     setRecipeRows(recipe.lines.length === 0
       ? [{ itemId: "", quantity: "1", unitCode: "", conversionRate: "", wasteRate: "0" }]
       : recipe.lines.map((line) => {
@@ -2272,7 +2285,7 @@ export default function InventoryPage() {
 
   const cancelRecipeEdit = () => {
     setRecipeEditing(null);
-    setRecipeBranchCodes([]);
+    setRecipeBranchCodes(ownRecipeBranches(user));
     setRecipeRows([{ itemId: "", quantity: "1", unitCode: "", conversionRate: "", wasteRate: "0" }]);
     setRecipeForm((form) => ({ ...form, productCode: "", productName: "", sellingPrice: "", unit: "", outputConversionRate: "1", effectiveFrom: today(), stoppedFrom: "" }));
   };
@@ -4624,7 +4637,7 @@ export default function InventoryPage() {
                 <span className="text-xs font-bold text-slate-600">Cửa hàng áp dụng</span>
                 <fieldset disabled={Boolean(recipeEditing)} title={recipeEditing ? "Sửa không đổi được cửa hàng — dùng Sao chép để khai cho cửa hàng khác" : undefined} className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/50 space-y-1.5 disabled:opacity-60">
                   <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                    <input type="checkbox" checked={recipeBranchCodes.length === 0} onChange={() => setRecipeBranchCodes([])} />
+                    <input type="checkbox" checked={recipeBranchCodes.length === 0} disabled={!hasFullBranchAccess(user)} title={hasFullBranchAccess(user) ? undefined : "Bản dùng chung cần quyền Tất cả cửa hàng"} onChange={() => setRecipeBranchCodes([])} />
                     Dùng chung cho mọi cửa hàng
                   </label>
                   {visibleStoreOptions(user).filter((option) => option.code !== "ALL").map((option) => (
@@ -4930,7 +4943,7 @@ export default function InventoryPage() {
                                   <span className="material-symbols-outlined text-base">content_copy</span>
                                 </button>
                               )}
-                              <RowActions session={user} module={href} compact onEdit={() => loadRecipeIntoForm(recipe, branchCodes, ids, "edit")} />
+                              <RowActions session={user} module={href} compact onEdit={() => loadRecipeIntoForm(recipe, branchCodes, ids, "edit")} editDisabledReason={branchCodes.length === 0 && !hasFullBranchAccess(user) ? "Bản dùng chung áp cho mọi cửa hàng — cần quyền Tất cả cửa hàng. Dùng Sao chép để khai bản riêng." : null} />
                             </div>
                           </td>
                         </>

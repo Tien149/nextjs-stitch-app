@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireMenuAccess } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
-import { periodBounds } from "@/lib/accounting";
+import { periodBounds, requestedBranch } from "@/lib/accounting";
 import { apiError, businessError, cleanText, normalizePeriod } from "@/lib/phase3";
 import { createPnlItemRefLookup, DEPRECIATION_PNL_ACCOUNT, createPayrollItemResolver, depreciationCatalogItemCode, isInterestPnlLine, loadPayrollDepartmentLinks, pnlLineAmount, pnlLineKeyOf, resolvePnlItemCode, withDepreciationPnlItem } from "@/lib/reports";
 
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const period = normalizePeriod(searchParams.get("period") || "");
-    const branchCode = searchParams.get("branchCode") || "ALL";
+    const branchCode = requestedBranch(auth.session, searchParams.get("branchCode") || "ALL");
     const metric = cleanText(searchParams.get("metric") || "");
     // Dòng KQKD mà hạng mục đang đứng dưới (tab Ngân sách): cùng một mã hạng mục có thể
     // dính bút toán lương lẫn OPEX, chỉ lấy đúng phần thuộc dòng đang xem cho khớp số.

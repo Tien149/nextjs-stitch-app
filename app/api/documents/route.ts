@@ -1,3 +1,4 @@
+import { hasAllBranches } from "@/lib/branch-scope";
 import { NextResponse } from 'next/server';
 import { requireNamedMenuAccess, requireNamedMenuAction } from '@/lib/api-auth';
 import { prisma } from '@/lib/prisma';
@@ -7,6 +8,9 @@ export async function GET(request: Request) {
   try {
     const auth = requireNamedMenuAccess(request, '/', 'Dashboard');
     if (!auth.ok) return auth.response;
+
+    // Bảng chứng từ mẫu này không gắn cửa hàng nên chỉ quyền tất cả cửa hàng mới xem được.
+    if (!hasAllBranches(auth.session)) return NextResponse.json([]);
 
     const documents = await prisma.document.findMany({
       orderBy: { date: 'desc' },

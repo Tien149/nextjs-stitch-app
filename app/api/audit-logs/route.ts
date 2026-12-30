@@ -1,3 +1,4 @@
+import { branchFilterForSession } from "@/lib/accounting";
 import { NextResponse } from "next/server";
 import { requireMenuAccess } from "@/lib/api-auth";
 import { SYSTEM_ACTOR_ROLE } from "@/lib/audit-log";
@@ -35,9 +36,8 @@ export async function GET(request: Request) {
     }
 
     // Filter by branch
-    if (branchCode !== "ALL") {
-      where.branchCode = branchCode;
-    }
+    // Tài khoản giới hạn chỉ thấy thao tác của cửa hàng mình (dòng hệ thống không gắn cửa hàng thì ẩn).
+    Object.assign(where, branchFilterForSession(auth.session, branchCode));
 
     // Filter by module
     if (moduleFilter !== "ALL") {

@@ -1,3 +1,4 @@
+import { branchInScopeOrShared, branchScopeOf, hasAllBranches } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import { normalizeUnitCode } from "@/lib/unit-code";
 import { prismaDateRange, vnRangeBounds, vnToday } from "@/lib/date-range";
@@ -697,6 +698,15 @@ async function loadStocktakes(where: Prisma.StocktakeSessionWhereInput) {
   return rows.map((row) => ({ ...row, reopened: reopenedIds.has(row.id) }));
 }
 
+/**
+ * Quyền ghi trên một định lượng: bản riêng cần quyền cửa hàng đó; bản DÙNG CHUNG áp cho mọi cửa hàng
+ * nên cần quyền Tất cả cửa hàng (cùng luật với bảng giá chung và mẫu mua hàng chung ở Mua hàng).
+ */
+function assertRecipeBranch(session: DemoSession, branchCode: string | null) {
+  if (branchCode) return assertBranchAccess(session, branchCode);
+  if (!hasAllBranches(session)) businessError("Định lượng dùng chung áp cho mọi cửa hàng — cần quyền Tất cả cửa hàng. Hãy khai bản riêng cho cửa hàng của bạn.");
+}
+
 /** Kho nhận phải cùng loại với kho xuất hoặc cùng nhà hàng (lib/warehouse-scope.ts isTransferDestination). */
 async function assertTransferDestination(fromWarehouseCode: string, toWarehouseCode: string) {
   const warehouses = await prisma.masterDataItem.findMany({
@@ -789,7 +799,7 @@ export async function GET(request: Request) {
       const supplierCode = cleanText(searchParams.get("supplierCode"));
       if (!supplierCode) return NextResponse.json({ prices: [] });
       const day = cleanText(searchParams.get("day")) || new Date().toISOString().slice(0, 10);
-      const prices = await loadActivePrices({ day, branchCode: cleanText(searchParams.get("branchCode")) || null, supplierCode });
+      const prices = await loadActivePrices({ day, branchCode, supplierCode });
       return NextResponse.json({ prices: [...prices.values()] });
     }
 
@@ -845,7 +855,7 @@ export async function GET(request: Request) {
           items: itemRows,
           averageCostByItemId: averageCostByItem(balanceRows),
           month,
-        }),
+        }).filter((row) => branchInScopeOrShared(auth.session, row.branchCode)),
       });
     }
 
@@ -1301,7 +1311,9 @@ export async function GET(request: Request) {
      * hiện cost của bản đang áp dụng hôm nay — V1 cũ nhìn như trùng V2.
      * Thành phần là BTP có định lượng thì lấy cost theo định lượng của BTP đó, NVL lấy bình quân.
      */
-    const recipesWithCost = recipes.map((recipe) => {
+    // Tính cost trên TOÀN BỘ định lượng rồi mới lọc: định lượng của cửa hàng khác không được trả về
+    // (khách 30/12/2026: Head Chef thấy định lượng nhà hàng khác). Bản dùng chung vẫn hiện.
+    const recipesWithCost = recipes.filter((recipe) => branchInScopeOrShared(auth.session, recipe.branchCode)).map((recipe) => {
       const outputRate = recipe.outputConversionRate > 0 ? recipe.outputConversionRate : 1;
       const lines = recipe.lines.map((line) => {
         const componentRecipeCost = unitCostOfRecipe(line.item.code, recipe.branchCode);
@@ -1326,7 +1338,7 @@ export async function GET(request: Request) {
       summaryScopes.set(`${productCode}|${branchCode}`, { productCode, branchCode });
     }
     const itemByCode = new Map(items.map((item) => [item.code.toUpperCase(), item]));
-    const costSummary = [...summaryScopes.values()].map(({ productCode, branchCode }) => {
+    const costSummary = [...summaryScopes.values()].filter((scope) => branchInScopeOrShared(auth.session, scope.branchCode)).map(({ productCode, branchCode }) => {
       const versions = explosionRecipes.filter((recipe) =>
         recipe.productCode.toUpperCase() === productCode && (recipe.branchCode || "").toUpperCase() === branchCode);
       const current = pickRecipeForDate(versions, new Date(), branchCode || undefined);
@@ -1671,6 +1683,7 @@ export async function POST(request: Request) {
         if (!branchMaster) businessError(`Cửa hàng ${branch} không tồn tại hoặc ngưng hoạt động`);
       }
       // Không chọn cửa hàng nào = bản dùng chung (một "phạm vi" rỗng).
+      if (recipeBranchCodes.length === 0) assertRecipeBranch(auth.session, null);
       const recipeScopes = recipeBranchCodes.length > 0 ? recipeBranchCodes : [""];
       // Dòng nguyên liệu lỗi phải báo rõ, không lặng lẽ loại bỏ — thiếu nguyên liệu là trừ kho thiếu vĩnh viễn.
       const inputLines = editableRecipeLines(body.lines);
@@ -2211,7 +2224,10 @@ export async function POST(request: Request) {
       const ids = Array.isArray(body.ids) ? (body.ids as unknown[]).map((id) => cleanText(id)).filter(Boolean) : undefined;
       const branchCode = cleanText(body.branchCode) || "ALL";
       if (branchCode !== "ALL") assertBranchAccess(auth.session, branchCode);
-      const results = await resyncOpenStocktakes({ ids, branchCode }, auth.session.name);
+      // "ALL" của tài khoản giới hạn = lần lượt từng cửa hàng được phân.
+      const scope = branchCode === "ALL" ? branchScopeOf(auth.session) : null;
+      const results = [];
+      for (const code of scope ?? [branchCode]) results.push(...await resyncOpenStocktakes({ ids, branchCode: code }, auth.session.name));
       const changed = results.filter((row) => row.changed);
       if (changed.length > 0) await repostInventoryCogs(changed.map((row) => ({ date: row.date, branchCode: row.branchCode })), auth.session.name);
       await writeAuditLog({ session: auth.session, module: menuHref, action, entityType: "StocktakeSession", branchCode, metadata: { results: results.map(({ code, changed: didChange, skipped, documents }) => ({ code, changed: didChange, skipped, documents })) } });
@@ -2916,6 +2932,7 @@ export async function POST(request: Request) {
       // Hủy theo món: rã định lượng của món ra nguyên liệu (kể cả hệ số quy đổi ĐVT).
       const recipe = await prisma.recipe.findUnique({ where: { id: cleanText(body.recipeId) }, include: { lines: true } });
       if (!recipe) businessError("Không tìm thấy định lượng món hủy");
+      if (!branchInScopeOrShared(auth.session, recipe.branchCode)) businessError("Định lượng món hủy thuộc cửa hàng khác");
       const productQuantity = toNumber(body.productQuantity);
       if (productQuantity <= 0) businessError("Số lượng món hủy phải lớn hơn 0");
       const outputRate = recipe && recipe.outputConversionRate > 0 ? recipe.outputConversionRate : 1;
@@ -3376,7 +3393,7 @@ export async function PATCH(request: Request) {
         businessError("Chỉ sửa cùng lúc các định lượng của cùng một món");
       }
       for (const recipe of targets) {
-        if (recipe.branchCode) assertBranchAccess(auth.session, recipe.branchCode);
+        assertRecipeBranch(auth.session, recipe.branchCode);
       }
 
       const changes: Prisma.RecipeUpdateInput = {};
@@ -3708,6 +3725,7 @@ export async function DELETE(request: Request) {
     if (["RECIPE", "BOM"].includes(type)) {
       const recipe = await prisma.recipe.findUnique({ where: { id } });
       if (!recipe) businessError("Không tìm thấy định lượng");
+      assertRecipeBranch(auth.session, recipe.branchCode);
       const newerVersion = await prisma.recipe.count({
         where: { productCode: recipe.productCode, branchCode: recipe.branchCode, version: { gt: recipe.version } },
       });

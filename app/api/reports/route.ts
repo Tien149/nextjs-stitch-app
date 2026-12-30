@@ -1391,6 +1391,7 @@ export async function POST(request: Request) {
       const period = normalizePeriod(body.period);
       if (!period) businessError("Thiếu kỳ báo cáo");
       const branchCode = requestedBranch(auth.session, cleanText(body.branchCode) || "ALL");
+      assertBranchAccess(auth.session, branchCode);
       const productCode = cleanText(body.productCode).toUpperCase();
       if (!productCode) businessError("Thiếu mã món");
       const note = cleanText(body.note).slice(0, 1000);
@@ -1602,6 +1603,7 @@ export async function POST(request: Request) {
     }
     const period = normalizePeriod(body.period);
     const branchCode = requestedBranch(auth.session, cleanText(body.branchCode));
+    assertBranchAccess(auth.session, branchCode);
     if (!period || !branchCode) businessError("Thiếu kỳ hoặc chi nhánh");
 
     // Thu ngân kết ca tự nhập doanh thu khi chưa kịp import file POS.

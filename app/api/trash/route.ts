@@ -1,3 +1,4 @@
+import { branchScopeOf } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import { prismaDateRange } from "@/lib/date-range";
 import { getRequestSession } from "@/lib/api-auth";
@@ -10,6 +11,7 @@ import {
   SoftDeleteError,
   TRASH_ENTITIES,
   trashEntity,
+  trashRecordInScope,
 } from "@/lib/soft-delete";
 
 /** Các loại thực thể mà phiên đăng nhập hiện tại được phép nhìn thấy. */
@@ -29,22 +31,23 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const allowed = visibleModels(auth.session);
+    const scope = branchScopeOf(auth.session);
     const requested = searchParams.get("models")?.split(",").filter(Boolean) || [];
     const models = requested.length ? requested.filter((model) => allowed.includes(model)) : allowed;
 
     if (searchParams.get("summary") === "1") {
-      return NextResponse.json({ summary: await countTrash(models) });
+      return NextResponse.json({ summary: await countTrash(models, scope) });
     }
 
     const rows = await listTrash({
       models,
-      branchCodes: auth.session.allowedBranches,
+      branchScope: scope,
       keyword: searchParams.get("keyword") || undefined,
       limitPerModel: Number(searchParams.get("limit")) || 100,
       deletedAt: prismaDateRange({ from: searchParams.get("deletedFrom"), to: searchParams.get("deletedTo") }),
     });
 
-    return NextResponse.json({ rows, summary: await countTrash(models) });
+    return NextResponse.json({ rows, summary: await countTrash(models, scope) });
   } catch (error) {
     console.error("Error listing trash:", error);
     return NextResponse.json({ error: "Không tải được thùng rác" }, { status: 500 });
@@ -86,6 +89,10 @@ export async function POST(request: Request) {
         { error: `Không đủ quyền xoá/khôi phục dữ liệu ${entity.label.toLowerCase()}` },
         { status: 403 },
       );
+    }
+
+    if (!(await trashRecordInScope(model, id, branchScopeOf(auth.session)))) {
+      return NextResponse.json({ error: "Dữ liệu nằm ngoài cửa hàng được phân công" }, { status: 403 });
     }
 
     // Thùng rác chỉ bỏ/đặt cờ xoá. Loại có việc kèm theo lúc xoá (phiếu kho: hoàn tồn, công nợ
