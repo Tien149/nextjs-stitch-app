@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { parseImportFile } from "../lib/import-parser.ts";
 import { getImportTemplate } from "../lib/import-templates.ts";
 import { validateImportResult } from "../lib/import-validation.ts";
-import { commitImport } from "../lib/import-commit.ts";
+import { commitImport, normalizeComboCode } from "../lib/import-commit.ts";
 import { generatedRevenuePosReference } from "../lib/revenue-pos-reference.ts";
 import { executeExplosion, rerunExplosions } from "../lib/inventory-explosion.ts";
 import { pairComboRows, planComboDemand } from "../lib/combo-children.ts";
@@ -36,15 +36,23 @@ function posFile(rows) {
   return new File([XLSX.write(book, { type: "buffer", bookType: "xlsx" })], "pos-combo.xlsx");
 }
 
+// Cột Mã combo đúng như POS xuất: "mã combo*số đơn", dòng combo thì trống.
 const fileRows = [
   ["CBTEST_COMBO", "Combo test", "", 2, 400000],
-  ["CBTEST_CON1", "Món con 1", "CBTEST_COMBO", 2, 0],
-  ["CBTEST_CON2", "Món con 2", "CBTEST_COMBO", 2, 0],
+  ["CBTEST_CON1", "Món con 1", "CBTEST_COMBO*112118610", 2, 0],
+  ["CBTEST_CON2", "Món con 2", "CBTEST_COMBO*888445632", 2, 0],
   // Cùng món con nhưng bán lẻ: vẫn phải rã.
   ["CBTEST_CON1", "Món con 1", "", 1, 90000],
   // Ô Mã combo có ký tự bất kỳ, kể cả "-" (khách chốt 29/10/2026) = không rã.
   ["CBTEST_CON2", "Món con 2", "-", 3, 120000],
 ];
+
+test("mã combo POS kèm số đơn: lấy phần trước dấu *, ô chỉ có ký tự lạ vẫn là món con", () => {
+  assert.equal(normalizeComboCode("COMBO-3KMQ*112118610"), "COMBO-3KMQ");
+  assert.equal(normalizeComboCode(" cb0998 * 888445632 "), "CB0998");
+  assert.equal(normalizeComboCode("*888445632"), "*888445632");
+  assert.equal(normalizeComboCode(""), "");
+});
 
 test("mã tham chiếu: món con combo tách khỏi món bán lẻ; file không có cột combo giữ mã cũ", () => {
   const base = { sale_date: new Date("2031-03-15T00:00:00Z"), branch_code: "HCM", channel: "", revenue_source: "REV_FOOD", payment_method: "TM_HCM", product_code: "CBTEST_CON1" };

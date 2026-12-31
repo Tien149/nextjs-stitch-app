@@ -73,7 +73,9 @@ const EXACT_MINUTE_SINCE = new Date("2026-11-23T05:30:00Z");
  * (khách chốt lại 29/10/2026 — từng đổi "-" thành bán lẻ trong commit dcbaa14, khách bảo ngược).
  */
 export function normalizeComboCode(value: unknown) {
-  return String(value ?? "").trim().toUpperCase();
+  const code = String(value ?? "").trim().toUpperCase();
+  // POS xuất "COMBO-3KMQ*112118610" (mã combo * số đơn): chỉ phần trước dấu * mới khớp dòng combo.
+  return code.split("*")[0].trim() || code;
 }
 
 /** Ghi chú hệ thống trên dòng món con. Câu "không rã" được revenueSkipReason / Đối chiếu bán – rã đọc lại. */
