@@ -1,5 +1,5 @@
 /**
- * Combo trong file doanh thu POS. Từ 31/12/2026: món con ghép được với dòng combo cùng ngày thì rã
+ * Combo trong file doanh thu POS. Từ 01/08/2026: món con ghép được với dòng combo cùng ngày thì rã
  * theo món con thực bán, cost về combo. Không ghép được / ngày trước đó: luật 12/10/2026 — món con
  * không rã, combo rã theo định lượng. Luôn chỉ trừ kho một lần.
  *
@@ -90,14 +90,14 @@ test("import: dòng combo và món con ghép được đều chờ rã, Mã comb
 
 const pairRow = (productCode, comboCode = "", over = {}) => ({ branchCode: "HCM", saleDate: new Date("2027-01-05T00:00:00Z"), productCode, comboCode, quantity: 1, tracksInventory: true, ...over });
 
-test("ghép combo: chỉ cùng ngày + cùng cửa hàng, từ 31/12/2026, có dòng combo", () => {
+test("ghép combo: chỉ cùng ngày + cùng cửa hàng, từ 01/08/2026, có dòng combo", () => {
   assert.deepEqual(pairComboRows([pairRow("SET"), pairRow("A", "set")]), ["SET", "SET"]);
   assert.deepEqual(pairComboRows([pairRow("A", "SET")]), [null], "thiếu dòng combo");
   assert.deepEqual(pairComboRows([pairRow("SET"), pairRow("A", "-")]), [null, null]);
   assert.deepEqual(pairComboRows([pairRow("SET"), pairRow("A", "SET", { branchCode: "HN" })]), [null, null]);
-  const old = { saleDate: new Date("2026-12-30T00:00:00Z") };
+  const old = { saleDate: new Date("2026-07-31T00:00:00Z") };
   assert.deepEqual(pairComboRows([pairRow("SET", "", old), pairRow("A", "SET", old)]), [null, null], "ngày cũ giữ luật cũ");
-  const first = { saleDate: new Date("2026-12-31T00:00:00Z") };
+  const first = { saleDate: new Date("2026-08-01T00:00:00Z") };
   assert.deepEqual(pairComboRows([pairRow("SET", "", first), pairRow("A", "SET", first)]), ["SET", "SET"]);
 });
 

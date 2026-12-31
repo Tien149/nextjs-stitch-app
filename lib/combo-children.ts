@@ -16,8 +16,11 @@
 import type { Prisma } from "@prisma/client";
 import { pickRecipeForDate, lineConversionRate, type ExplosionItem, type ExplosionRecipe } from "@/lib/production-explosion";
 
-/** Ngày bán đầu tiên áp dụng (saleDate lưu 00:00 UTC của ngày bán). */
-export const COMBO_CHILDREN_START = new Date("2026-12-31T00:00:00.000Z");
+/**
+ * Ngày bán đầu tiên áp dụng (saleDate lưu 00:00 UTC của ngày bán). Khách 31/12/2026 muốn cả năm 2026
+ * theo luật này; dữ liệu trên app bắt đầu từ 08/2026.
+ */
+export const COMBO_CHILDREN_START = new Date("2026-08-01T00:00:00.000Z");
 
 const up = (value: unknown) => String(value ?? "").trim().toUpperCase();
 const dayKey = (date: Date) => date.toISOString().slice(0, 10);

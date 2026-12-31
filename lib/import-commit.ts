@@ -1304,7 +1304,7 @@ export async function commitImport(input: CommitInput) {
          * Món con của combo (khách chốt 12/10/2026): file POS có dòng mã combo (mang doanh thu,
          * rã theo định lượng combo) và các dòng món con 0 đ ghi mã combo ở cột "Mã combo". Rã cả
          * món con là trừ kho hai lần nên món con không vào hàng chờ rã.
-         * Từ 31/12/2026: món con ghép được với dòng combo thì CHỜ RÃ, và lúc rã món con thay cho
+         * Ngày bán từ 01/08/2026 (COMBO_CHILDREN_START): món con ghép được với dòng combo thì CHỜ RÃ, và lúc rã món con thay cho
          * định lượng combo (lib/combo-children.ts) — vẫn chỉ trừ kho một lần.
          */
         const pairedCombo = comboCodes[rowIndex];
