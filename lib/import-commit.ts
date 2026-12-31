@@ -1,3 +1,4 @@
+import { COMBO_CHILDREN_START, pairComboRows } from "@/lib/combo-children";
 import { createHash } from "node:crypto";
 import { WALLET_FEE_SOURCE_TYPE, walletFeeSourcePrefix } from "@/lib/wallet-fee-journal";
 import { Prisma } from "@prisma/custom-client";
@@ -18,7 +19,7 @@ import { ensureRevenuePosReference, revenuePosReferenceKey } from "@/lib/revenue
 import { buildRevenueDepartmentResolver } from "@/lib/revenue-department";
 import { buildRevenueSourceResolver, cleanRevenueSourceInput, ensureRevenueCategories, loadNonInventoryRevenueGroups, loadRevenueCategoryIndex, pickRevenueSource, tracksInventory } from "@/lib/revenue-source";
 import { normalizeCashflowCategoryType } from "@/lib/voucher-rules";
-import { nextSeqFromCodes, voucherCodePrefix } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes, voucherCodePrefix } from "@/lib/voucher-code-generator";
 import { commonBankValue, groupBankStatementRows } from "@/lib/bank-statement-import";
 import { cleanMoneySourceName, normalizeMoneySourceGroup } from "@/lib/money-sources";
 import { evaluateBankStatementAutoApproval } from "@/lib/bank-statement-auto-approval";
@@ -73,6 +74,15 @@ const EXACT_MINUTE_SINCE = new Date("2026-11-23T05:30:00Z");
  */
 export function normalizeComboCode(value: unknown) {
   return String(value ?? "").trim().toUpperCase();
+}
+
+/** Ghi chú hệ thống trên dòng món con. Câu "không rã" được revenueSkipReason / Đối chiếu bán – rã đọc lại. */
+function comboChildNote(comboCode: string, paired: boolean, saleDate: Date) {
+  if (paired) return `Món con combo ${comboCode} — rã theo món con (cost về combo)`;
+  const realCode = /[\p{L}\p{N}]/u.test(comboCode);
+  return realCode && saleDate >= COMBO_CHILDREN_START
+    ? `Món con combo ${comboCode} — không rã (file không có dòng combo cùng ngày)`
+    : `Món con combo ${comboCode} — không rã (rã theo dòng combo)`;
 }
 
 export class BankRowNeedsFixError extends Error {
@@ -1273,19 +1283,32 @@ export async function commitImport(input: CommitInput) {
       const sourceLines: Array<{ importBatchId: string; revenueRowId: string; rowNumber: number; cellsJson: string }> = [];
       // Tiền theo khu vực / bàn của từng dòng — báo cáo Doanh thu theo khu vực.
       const areaSplits: Array<{ revenueRowId: string; areaName: string; tableName: string; netAmount: number }> = [];
-      for (const row of input.rows) {
+      const revenueSourceOf = (row: (typeof input.rows)[number]) => pickRevenueSource(row.values.revenue_source, resolveRevenueSource(asText(row.values.product_code).toUpperCase()), revenueCategoryIndex);
+      // Món con ghép được với dòng combo cùng ngày trong file thì rã theo món con, cost về combo.
+      const comboCodes = pairComboRows(input.rows.map((row) => ({
+        branchCode: asText(row.values.branch_code),
+        saleDate: asDate(row.values.sale_date),
+        productCode: asText(row.values.product_code),
+        quantity: asNumber(row.values.product_quantity),
+        comboCode: normalizeComboCode(row.values.combo_code),
+        tracksInventory: tracksInventory(revenueSourceOf(row), nonInventoryGroups),
+      })));
+      for (const [rowIndex, row] of input.rows.entries()) {
         const productCode = asText(row.values.product_code).toUpperCase();
         const productQuantity = asNumber(row.values.product_quantity);
-        const revenueSource = pickRevenueSource(row.values.revenue_source, resolveRevenueSource(productCode), revenueCategoryIndex);
+        const revenueSource = revenueSourceOf(row);
         const needsInventory = tracksInventory(revenueSource, nonInventoryGroups);
         /**
          * Món con của combo (khách chốt 12/10/2026): file POS có dòng mã combo (mang doanh thu,
          * rã theo định lượng combo) và các dòng món con 0 đ ghi mã combo ở cột "Mã combo". Rã cả
          * món con là trừ kho hai lần nên món con không vào hàng chờ rã.
+         * Từ 31/12/2026: món con ghép được với dòng combo thì CHỜ RÃ, và lúc rã món con thay cho
+         * định lượng combo (lib/combo-children.ts) — vẫn chỉ trừ kho một lần.
          */
+        const pairedCombo = comboCodes[rowIndex];
         const comboCode = normalizeComboCode(row.values.combo_code);
         const comboChild = Boolean(comboCode) && comboCode !== productCode;
-        const rowNote = [asText(row.values.note), comboChild ? `Món con combo ${comboCode} — không rã (rã theo dòng combo)` : ""].filter(Boolean).join(" · ");
+        const rowNote = [asText(row.values.note), comboChild ? comboChildNote(comboCode, Boolean(pairedCombo), asDate(row.values.sale_date)) : ""].filter(Boolean).join(" · ");
         const revenueRow = await tx.revenueImportRow.create({
           data: {
             importBatchId: batch.id,
@@ -1312,7 +1335,8 @@ export async function commitImport(input: CommitInput) {
             note: rowNote || null,
             productCode: productCode || null,
             productQuantity: productQuantity > 0 ? productQuantity : null,
-            inventoryStatus: productCode && productQuantity > 0 && needsInventory && !comboChild ? "PENDING" : "NOT_REQUIRED",
+            inventoryStatus: productCode && productQuantity > 0 && needsInventory && (!comboChild || pairedCombo) ? "PENDING" : "NOT_REQUIRED",
+            comboCode: pairedCombo,
             departmentCode: resolveRevenueDepartment({ productCode, revenueSource }),
           },
         });
@@ -1641,7 +1665,7 @@ export async function commitImport(input: CommitInput) {
          * nextStockDocCode tra bằng SQL thô nên thấy cả phiếu đã xoá mềm: max + 1 trong đúng
          * chuỗi loại + năm, không bao giờ cấp trúng mã đang sống.
          */
-        const transactionCode = await nextStockDocCode(tx, prefix, transactionDate);
+        const transactionCode = await nextStockDocCode(tx, prefix, transactionDate, asText(first.values.branch_code));
         const lines = rows.map((row) => {
           // Bước xem trước đã chuẩn hoá ô này về "KKKNT" / "8%" và chặn mọi giá trị lạ, nên
           // tới đây luôn đọc được; không đọc được thì coi như không có thuế.
@@ -1810,7 +1834,7 @@ export async function commitImport(input: CommitInput) {
         const stocktakeDate = asDate(first.values.stocktake_date);
         const stocktake = await tx.stocktakeSession.create({
           data: {
-            code: asText(first.values.code) || await nextStocktakeCode(tx, stocktakeDate),
+            code: asText(first.values.code) || await nextStocktakeCode(tx, stocktakeDate, asText(first.values.branch_code)),
             stocktakeDate,
             branchCode: asText(first.values.branch_code),
             warehouseCode: asText(first.values.warehouse_code),
@@ -1916,7 +1940,7 @@ export async function commitImport(input: CommitInput) {
         // Cùng luật với import Nhập/Xuất kho: mã phiếu do hệ thống cấp, số chứng từ của người
         // dùng chỉ nằm ở cột referenceCode. Lấy số chứng từ làm mã thì hai lệnh chế biến khai
         // cùng số là commit chết vì trùng mã, không tự gỡ được.
-        const runCode = await nextStockDocCode(tx, "CB", productionDate);
+        const runCode = await nextStockDocCode(tx, "CB", productionDate, asText(row.values.branch_code));
         const referenceCode = asText(row.values.reference_code) || runCode;
         const issue = await postInventoryTransaction(tx, {
           importBatchId: batch.id,
@@ -1972,7 +1996,7 @@ export async function commitImport(input: CommitInput) {
         if (!recipe || recipe.lines.length === 0) throw new Error(`Dong ${row.rowNumber}: Chua co BOM hieu luc tai ngay ${asText(row.values.waste_date)} cho ${productCode}`);
         const transaction = await postInventoryTransaction(tx, {
           importBatchId: batch.id,
-          code: await nextStockDocCode(tx, "HH", wasteDate),
+          code: await nextStockDocCode(tx, "HH", wasteDate, asText(row.values.branch_code)),
           transactionType: "XUAT_HUY",
           transactionDate: wasteDate,
           branchCode: asText(row.values.branch_code),
@@ -2001,12 +2025,12 @@ export async function commitImport(input: CommitInput) {
       for (const rows of groups.values()) {
         const first = rows[0];
         const stocktakeDate = asDate(first.values.stocktake_date);
-        const head = `KKTS-${stocktakeDate.getUTCFullYear()}-`;
+        const { head, format } = documentCodeSeries({ prefix: "KKTS", date: stocktakeDate, branchCode: asText(first.values.branch_code), legacyHead: `KKTS-${stocktakeDate.getUTCFullYear()}-` });
         const issued = await tx.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "AssetStocktakeSession" WHERE "code" LIKE ${head + "%"}`;
         const session = await tx.assetStocktakeSession.create({
           data: {
             importBatchId: batch.id,
-            code: head + String(nextSeqFromCodes(issued.map((row) => row.code), head)).padStart(4, "0"),
+            code: format(nextSeqFromCodes(issued.map((row) => row.code), head)),
             stocktakeDate,
             branchCode: asText(first.values.branch_code),
             status: "APPROVED",
@@ -2426,13 +2450,17 @@ export async function commitImport(input: CommitInput) {
         const debtType = asText(row.values.debt_type);
         // Cùng lý do với mã chuyển tiền: COUNT toàn bảng DebtRecord không thuộc chuỗi mã này
         // và tụt sau rollback. Lấy max + 1 trong đúng chuỗi CN-PT/PP + ngày chứng từ.
-        const debtPrefix = `CN-${debtType === "RECEIVABLE" ? "PT" : "PP"}-${documentDate.toISOString().slice(0, 10).replace(/-/g, "")}-`;
+        const debtKind = `CN-${debtType === "RECEIVABLE" ? "PT" : "PP"}`;
+        const { head: debtPrefix, format: formatDebtCode } = documentCodeSeries({
+          prefix: debtKind, date: documentDate, branchCode: asText(row.values.branch_code),
+          legacyHead: `${debtKind}-${documentDate.toISOString().slice(0, 10).replace(/-/g, "")}-`,
+        });
         const issuedDebtCodes = await tx.debtRecord.findMany({
           where: { code: { startsWith: debtPrefix }, deletedAt: undefined },
           select: { code: true },
         });
         const code = asText(row.values.document_code) ||
-          debtPrefix + String(nextSeqFromCodes(issuedDebtCodes.map((item) => item.code), debtPrefix)).padStart(4, "0");
+          formatDebtCode(nextSeqFromCodes(issuedDebtCodes.map((item) => item.code), debtPrefix));
         const debt = await tx.debtRecord.create({
           data: {
             importBatchId: batch.id,

@@ -5105,7 +5105,8 @@ export default function InventoryPage() {
             Khai hai ô trên thì món <b>Đồ ăn</b> trừ và nhập lại ở kho Bếp, món <b>Đồ uống</b> ở kho Bar — theo Nhóm doanh thu của món
             (hoặc Phân nhóm mặt hàng nếu đã khai). <b>Bán thành phẩm đi theo kho của món bán ra</b>: dùng cho món bếp thì chế biến ở kho
             Bếp, cho món bar thì ở kho Bar (dùng cho cả hai thì tách đúng phần ở từng kho). <b>Combo</b> nhập kho và xuất bán ở kho Bếp,
-            còn từng thành phần trừ ở kho của chính nó (đồ uống trong combo trừ kho Bar). Chỉ món bán chưa gán nhóm mới đi kho mặc
+            còn từng thành phần trừ ở kho của chính nó (đồ uống trong combo trừ kho Bar). Từ 31/12/2026, combo có dòng món con trong file doanh thu
+            thì rã theo <b>món con thực bán</b>, giá vốn cộng về combo. Chỉ món bán chưa gán nhóm mới đi kho mặc
             định (Kho xuất NVL / Kho nhập BTP/TP — chỉ chọn được kho Bếp / Bar, mặc định kho Bếp), và được đếm lại trong thông báo sau khi rã.
           </p>
           {data.pendingSales.byDay.length > 0 && (
@@ -5256,6 +5257,7 @@ export default function InventoryPage() {
                 if (unsplitRows > 0) {
                   notes.push(`${unsplitRows} dòng doanh thu ngày cuối không có giờ bán nên chưa rã (file POS chỉ ghi ngày) — còn ở hàng chờ, rã cả ngày ở lần sau.`);
                 }
+                notes.push(...((payload?.comboWarnings || []) as string[]));
                 const undecided = Number(payload?.undecidedCount || 0);
                 if (undecided > 0) {
                   const codes = (payload?.undecidedProducts || []) as string[];
@@ -5429,7 +5431,7 @@ export default function InventoryPage() {
               </label>
               <label className="text-xs font-bold text-slate-600">
                 Tìm mặt hàng / số phiếu
-                <input className="control mt-1 w-64" value={productionListFilter.draft.search} placeholder="Mã hoặc tên hàng, RA-2026-…"
+                <input className="control mt-1 w-64" value={productionListFilter.draft.search} placeholder="Mã hoặc tên hàng, RA-2701-…"
                   onChange={(e) => productionListFilter.update({ search: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") productionListFilter.apply(); }} />
               </label>
               <FilterApplyButton dirty={productionListFilter.dirty} onApply={productionListFilter.apply} />

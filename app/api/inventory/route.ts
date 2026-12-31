@@ -1815,7 +1815,7 @@ export async function POST(request: Request) {
       const outputRate = recipe.outputConversionRate > 0 ? recipe.outputConversionRate : 1;
       const batchQuantity = productQuantity / outputRate;
       const result = await prisma.$transaction(async (tx) => {
-        const referenceCode = cleanText(body.referenceCode) || await nextStockDocCode(tx, "CB", productionDate);
+        const referenceCode = cleanText(body.referenceCode) || await nextStockDocCode(tx, "CB", productionDate, branchCode);
         const issue = await postInventoryTransaction(tx, {
           code: `${referenceCode}-X`,
           transactionType: "XUAT_CHE_BIEN",
@@ -1937,7 +1937,7 @@ export async function POST(request: Request) {
         const stocktake = existing
           ? await tx.stocktakeSession.update({ where: { id: existing.id }, data: header })
           : await tx.stocktakeSession.create({
-            data: { ...header, code: requestedStocktakeCode || await nextStocktakeCode(tx, stocktakeDate), createdBy: auth.session.name },
+            data: { ...header, code: requestedStocktakeCode || await nextStocktakeCode(tx, stocktakeDate, branchCode), createdBy: auth.session.name },
           });
         await tx.stocktakeLine.deleteMany({ where: { stocktakeId: stocktake.id } });
         await tx.stocktakeLine.createMany({ data: lineData.map((line) => ({ ...line, stocktakeId: stocktake.id })) });
@@ -2503,6 +2503,7 @@ export async function POST(request: Request) {
         if (reruns.length > 0) {
           return NextResponse.json({ reruns: rerunSummary, runCode: null, documentCount: reruns.reduce((sum, rerun) => sum + rerun.documents.length, 0), cogsRepost });
         }
+        if (outcome.comboWarnings.length > 0) businessError(outcome.comboWarnings.join(" "));
         businessError(timeTo === null
           ? "Không có dòng doanh thu, phiếu điều chuyển hay kiểm kê bán thành phẩm nào đang chờ rã trong khoảng ngày đã chọn."
           : `Không có dòng doanh thu nào bán trước ${String(timeTo).padStart(2, "0")}:00 đang chờ rã. Rã tới giờ chỉ lấy được dòng có giờ bán — file POS chỉ ghi ngày thì phải rã cả ngày.`);
@@ -2515,7 +2516,7 @@ export async function POST(request: Request) {
       if (outcome.kind === "ALL_SKIPPED") {
         businessError(`Cả ${outcome.skippedRows} dòng doanh thu trong khoảng ngày này đều thuộc nhóm doanh thu không theo dõi tồn kho — đã bỏ khỏi hàng chờ, không có gì để rã.`);
       }
-      const { plan, stockUsed, negativeItems, zeroCostItems, undecidedProducts, sources, keptPriceTransfers } = outcome;
+      const { plan, stockUsed, negativeItems, zeroCostItems, undecidedProducts, sources, keptPriceTransfers, comboWarnings } = outcome;
 
       await writeAuditLog({
         session: auth.session, module: menuHref, action: "EXPLODE_PRODUCTION",
@@ -2527,6 +2528,7 @@ export async function POST(request: Request) {
           sources: sources.map((source) => source.code),
           keptPriceTransfers,
           undecidedProducts,
+          comboWarnings,
           negativeItems,
           zeroCostItems,
           productions: plan.productions.map((step) => ({ productCode: step.productCode, quantityBase: step.quantityBase })),
@@ -2551,6 +2553,7 @@ export async function POST(request: Request) {
         // gán Nhóm doanh thu cho những mã này.
         undecidedCount: undecidedProducts.length,
         undecidedProducts: undecidedProducts.slice(0, 20),
+        comboWarnings,
         // Hệ quả của luật xuất âm, để màn hình nhắc người dùng đi khai tồn/giá cho các mã này.
         negativeCount: negativeItems.length,
         negativeItems: negativeItems.slice(0, 20),
@@ -2711,7 +2714,7 @@ export async function POST(request: Request) {
       }
       const created = await prisma.$transaction(async (tx) => {
         const lines = await buildTransferRequestLines(tx, inputLines);
-        const code = requestedCode || await nextStockDocCode(tx, "DCK", requestDate);
+        const code = requestedCode || await nextStockDocCode(tx, "DCK", requestDate, branchCode);
         const request = await tx.inventoryTransferRequest.create({
           data: {
             code,
@@ -2994,7 +2997,7 @@ export async function POST(request: Request) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      const transactionCode = cleanText(body.code) || await nextStockDocCode(tx, stockPrefix(transactionType), transactionDate);
+      const transactionCode = cleanText(body.code) || await nextStockDocCode(tx, stockPrefix(transactionType), transactionDate, branchCode);
       // Điều chuyển luôn đi qua postStockTransfer để chặn FINISHED và sinh công nợ nội bộ
       // khi kho nhận thuộc nhà hàng khác — kể cả phiếu tạo từ màn hình Nhập/Xuất cũ.
       if (transactionType === "DIEU_CHUYEN") {

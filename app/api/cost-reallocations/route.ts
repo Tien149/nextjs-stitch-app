@@ -7,7 +7,7 @@ import type { DemoSession } from "@/lib/auth-demo";
 import { assertBranchAccess, branchFilterForSession, ensureDefaultAccounts } from "@/lib/accounting";
 import { cleanText, isPeriodLocked, periodFromDate, toDate, toNumber } from "@/lib/phase3";
 import { writeAuditLog } from "@/lib/audit-log";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { SoftDeleteError } from "@/lib/soft-delete";
 import {
   availableForReallocationEdit,
@@ -154,11 +154,11 @@ async function planReallocation(
   return { ok: true, plan: { ...input, period, totalAmount, journals, accountIdByCode } };
 }
 
-async function nextReallocationCode(tx: RawTxClient, period: string) {
+async function nextReallocationCode(tx: RawTxClient, period: string, branchCode: string) {
   // Max + 1 chứ không COUNT: phiếu bị xoá làm COUNT tụt và cấp lại mã đang còn sống.
-  const codePrefix = `PBCP-${period.replace("-", "")}-`;
+  const { head: codePrefix, format } = documentCodeSeries({ prefix: "PBCP", date: period, branchCode, legacyHead: `PBCP-${period.replace("-", "")}-` });
   const issuedCodes = await tx.costReallocation.findMany({ where: { code: { startsWith: codePrefix } }, select: { code: true } });
-  return codePrefix + String(nextSeqFromCodes(issuedCodes.map((row) => row.code), codePrefix)).padStart(4, "0");
+  return format(nextSeqFromCodes(issuedCodes.map((row) => row.code), codePrefix));
 }
 
 /** Mã công nợ nội bộ của phiếu — lập mới, sửa và xoá đều gỡ/ghi theo đúng danh sách này. */
@@ -301,7 +301,7 @@ export async function POST(request: Request) {
     const { plan } = planned;
 
     const created = await prismaRaw.$transaction(async (tx) => {
-      const code = await nextReallocationCode(tx, plan.period);
+      const code = await nextReallocationCode(tx, plan.period, plan.fromBranchCode);
       const reallocation = await tx.costReallocation.create({
         data: {
           code,
@@ -374,7 +374,7 @@ export async function PUT(request: Request) {
     const updated = await prismaRaw.$transaction(async (tx) => {
       await unpostReallocation(tx, current);
       await tx.costReallocationLine.deleteMany({ where: { reallocationId: current.id } });
-      const code = plan.period === current.period ? current.code : await nextReallocationCode(tx, plan.period);
+      const code = plan.period === current.period ? current.code : await nextReallocationCode(tx, plan.period, plan.fromBranchCode);
       await tx.costReallocation.update({
         where: { id: current.id },
         data: {

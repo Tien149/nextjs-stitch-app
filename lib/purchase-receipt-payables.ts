@@ -9,7 +9,7 @@
  * Số của từng phiếu: bản ghi lần nhận (PurchaseOrderReceipt.payableAmount, từ 26/10/2026); lần nhận
  * cũ hơn dựng lại từ dòng phiếu nhập (tiền hàng sau chiết khấu + thuế + chi phí mua hàng).
  */
-import type { TxClient } from "@/lib/prisma";
+import type { RawTxClient, TxClient } from "@/lib/prisma";
 import { purchaseLineAmount } from "@/lib/purchase-payable";
 
 type Payable = {
@@ -43,6 +43,8 @@ export async function purchaseReceiptPayableLines(db: Pick<TxClient, "purchaseOr
   const docs = await db.inventoryTransaction.findMany({
     where: {
       transactionType: "NHAP_MUA",
+      // Ghi rõ: client thô (lúc duyệt phiếu chi) không tự lọc phiếu nhập đã huỷ.
+      deletedAt: null,
       OR: [{ id: { in: [...tracked] } }, { referenceType: "PURCHASE_ORDER", referenceId: { in: orderIds } }],
     },
     select: {
@@ -94,4 +96,49 @@ export async function purchaseReceiptPayableLines(db: Pick<TxClient, "purchaseOr
       ? `Công nợ nhập hàng phiếu ${line.code} (theo ${line.orderCodes.join(", ")})`
       : `Công nợ nhận Tài sản/CCDC theo ${line.code}`,
   }));
+}
+
+/**
+ * Công nợ của MỘT mã phiếu nhập NM-… (hoặc mã PO, với phần nhận không vào kho) để phiếu chi gạch
+ * đúng mã đang hiện trên sổ công nợ. Khoản này không có DebtRecord nên số đã trả tính từ chính các
+ * phiếu chi đã duyệt mang mã đó; bỏ duyệt / xoá phiếu chi là tự trả lại, không phải hoàn tác gì.
+ * `excludeVoucherId`: phiếu đang duyệt, không tính vào phần đã trả trước.
+ */
+export async function findReceiptPayable(tx: RawTxClient, code: string, excludeVoucherId: string) {
+  const doc = await tx.inventoryTransaction.findFirst({
+    where: { code, transactionType: "NHAP_MUA", deletedAt: null },
+    select: { id: true, referenceType: true, referenceId: true },
+  });
+  const orderIds = doc
+    ? (await tx.purchaseOrderReceipt.findMany({ where: { stockTransactionId: doc.id, status: "ACTIVE" }, select: { orderId: true } })).map((row) => row.orderId)
+    : (await tx.purchaseOrder.findMany({ where: { code }, select: { id: true } })).map((row) => row.id);
+  if (doc?.referenceType === "PURCHASE_ORDER" && doc.referenceId) orderIds.push(doc.referenceId);
+  if (orderIds.length === 0) return null;
+
+  const payables = await tx.supplierPayable.findMany({
+    where: { purchaseOrderId: { in: [...new Set(orderIds)] } },
+    include: { purchaseOrder: { select: { code: true, branchCode: true } } },
+  });
+  const line = (await purchaseReceiptPayableLines(tx as unknown as TxClient, payables)).find((row) => row.code === code);
+  if (!line) return null;
+
+  const approved = { status: "APPROVED", deletedAt: null, voucherType: "PAYMENT" };
+  const [allocated, settled] = await Promise.all([
+    tx.voucherAllocation.aggregate({
+      where: { debtReference: code, voucherId: { not: excludeVoucherId }, voucher: approved },
+      _sum: { amount: true },
+    }),
+    tx.financialVoucher.aggregate({
+      where: { ...approved, debtReference: code, debtAction: "SETTLE", id: { not: excludeVoucherId } },
+      _sum: { amount: true },
+    }),
+  ]);
+  const paid = (allocated._sum.amount || 0) + (settled._sum.amount || 0);
+  return {
+    code: line.code,
+    partnerCode: line.partnerCode,
+    partnerName: line.partnerName,
+    branchCode: payables[0].purchaseOrder.branchCode,
+    remaining: Math.round(line.amount - paid),
+  };
 }

@@ -8,7 +8,7 @@ import { assertBranchAccess, requestedBranch } from "@/lib/accounting";
 import { scopePayloadByTab } from "@/lib/tab-scope";
 import { normalizeMoneySourceGroup } from "@/lib/money-sources";
 import { writeAuditLog } from "@/lib/audit-log";
-import { nextSeqFromCodes, nextYearlyCode, voucherCodePrefix } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes, nextYearlyCode, voucherCodePrefix } from "@/lib/voucher-code-generator";
 import { allowedDepartmentsOf, assertDepartmentAccess } from "@/lib/department-scope";
 import { AssetCodeError, nextAssetCode } from "@/lib/asset-code-generator";
 import { softDeleteRecord } from "@/lib/soft-delete";
@@ -391,12 +391,12 @@ export async function POST(request: Request) {
         if (existing) {
           session = await tx.assetStocktakeSession.update({ where: { id: existing.id }, data: header });
         } else {
-          const head = `KKTS-${stocktakeDate.getFullYear()}-`;
+          const { head, format } = documentCodeSeries({ prefix: "KKTS", date: stocktakeDate, branchCode, legacyHead: `KKTS-${stocktakeDate.getFullYear()}-` });
           const issued = await tx.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "AssetStocktakeSession" WHERE "code" LIKE ${head + "%"}`;
           session = await tx.assetStocktakeSession.create({
             data: {
               ...header,
-              code: head + String(nextSeqFromCodes(issued.map((row) => row.code), head)).padStart(4, "0"),
+              code: format(nextSeqFromCodes(issued.map((row) => row.code), head)),
               createdBy: auth.session.name,
             },
           });
@@ -868,7 +868,10 @@ export async function POST(request: Request) {
       const asset = await prisma.assetRecord.findUnique({ where: { id: assetId } });
       if (!asset) businessError("Không tìm thấy tài sản");
       assertBranchAccess(auth.session, asset.branchCode);
-      const code = await nextYearlyCode(prisma.assetDamageReport, "BH");
+      const reportedAt = new Date();
+      const { head, format } = documentCodeSeries({ prefix: "BH", date: reportedAt, branchCode: asset.branchCode, legacyHead: `BH-${reportedAt.getFullYear()}-` });
+      const issuedReports = await prisma.assetDamageReport.findMany({ where: { code: { startsWith: head }, deletedAt: undefined }, select: { code: true } });
+      const code = format(nextSeqFromCodes(issuedReports.map((row) => row.code), head));
       const result = await prisma.$transaction(async (tx) => {
         const report = await tx.assetDamageReport.create({
           data: {
@@ -1055,9 +1058,9 @@ export async function POST(request: Request) {
           const documentChannel = await documentChannelForSource(tx, moneySourceCode);
           // Cùng lý do: COUNT mọi phiếu thu (kể cả đã xoá mềm) sẽ cấp trúng mã đang sống. Và
           // cũng phải đọc thô để thấy phiếu trong thùng rác, nếu không lại đâm trúng mã của nó.
-          const disposalPrefix = "PTTL-";
+          const { head: disposalPrefix, format } = documentCodeSeries({ prefix: "PTTL", date: disposalDate, branchCode: asset.branchCode, legacyHead: "PTTL-" });
           const issuedDisposal = await tx.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "FinancialVoucher" WHERE "code" LIKE ${disposalPrefix + "%"}`;
-          const voucherCode = disposalPrefix + String(nextSeqFromCodes(issuedDisposal.map((row) => row.code), disposalPrefix)).padStart(4, "0");
+          const voucherCode = format(nextSeqFromCodes(issuedDisposal.map((row) => row.code), disposalPrefix));
           await tx.financialVoucher.create({
             data: {
               code: voucherCode,

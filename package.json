@@ -63,6 +63,8 @@
     "test:stocktake-explanation": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-stocktake-explanation.mjs",
     "test:revenue-area": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-revenue-area.mjs",
     "backfill:revenue-area": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/backfill-revenue-area.mjs",
+    "test:document-codes": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-document-codes.mjs",
+    "test:revenue-combo": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-revenue-combo.mjs",
     "test:revenue-sale-hour": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-revenue-sale-hour.mjs",
     "test:purchase-cost": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-purchase-cost.mjs",
     "test:inventory-monthly-cost": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-inventory-monthly-cost.mjs",
@@ -200,6 +202,7 @@
     "test:purchase-receipt-cancel": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-purchase-receipt-cancel.mjs",
     "test:stock-summary": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-stock-summary.mjs",
     "test:purchase-receive-multi": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-purchase-receive-multi.mjs",
+    "test:voucher-settle-receipt": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-voucher-settle-receipt.mjs",
     "test:purchase-receipt-edit": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-purchase-receipt-edit.mjs",
     "test:purchase-request-reopen": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs --test scripts/test-purchase-request-reopen.mjs",
     "backfill:transfer-dispatch": "node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs scripts/backfill-transfer-dispatch.mjs"

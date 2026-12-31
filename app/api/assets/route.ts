@@ -1,3 +1,4 @@
+import { documentCodeSeries } from "@/lib/voucher-code-generator";
 import { NextResponse } from "next/server";
 import { prismaDateRange } from "@/lib/date-range";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
@@ -678,13 +679,13 @@ function buildPurchaseLineBodies(body: Record<string, unknown>): Array<Record<st
   }));
 }
 
-/** Số phiếu mua tài sản: MTS-YYYYMM-0001, đánh tiếp theo tháng ngày mua. */
-async function nextAssetPurchaseDocCode(tx: AssetTx, purchaseDate: Date) {
+/** Số phiếu mua tài sản: MTS-YYMM-CH-00001 (trước 2027: MTS-YYYYMM-0001), đánh tiếp theo tháng ngày mua. */
+async function nextAssetPurchaseDocCode(tx: AssetTx, purchaseDate: Date, branchCode: string) {
   const vnDate = new Date(purchaseDate.getTime() + 7 * 3600 * 1000).toISOString();
-  const head = `MTS-${vnDate.slice(0, 4)}${vnDate.slice(5, 7)}-`;
+  const { head, format } = documentCodeSeries({ prefix: "MTS", date: purchaseDate, branchCode, legacyHead: `MTS-${vnDate.slice(0, 4)}${vnDate.slice(5, 7)}-` });
   const rows = await tx.assetRecord.findMany({ where: { purchaseDocCode: { startsWith: head } }, select: { purchaseDocCode: true } });
   const max = rows.reduce((value, row) => Math.max(value, Number(String(row.purchaseDocCode).slice(head.length)) || 0), 0);
-  return `${head}${String(max + 1).padStart(4, "0")}`;
+  return format(max + 1);
 }
 
 export async function POST(request: Request) {
@@ -710,7 +711,7 @@ export async function POST(request: Request) {
     }
 
     const created = await prismaRaw.$transaction(async (tx) => {
-      const purchaseDocCode = batch ? await nextAssetPurchaseDocCode(tx, plans[0].purchaseDate) : null;
+      const purchaseDocCode = batch ? await nextAssetPurchaseDocCode(tx, plans[0].purchaseDate, plans[0].branchCode) : null;
       const rows = [];
       for (const plan of plans) rows.push(await writeAssetRecord(tx, plan, auth.session, purchaseDocCode));
       return rows;

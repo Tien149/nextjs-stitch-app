@@ -118,6 +118,32 @@ export function nextSeqFromCodes(codes: string[], prefix: string): number {
   return max + 1;
 }
 
+/**
+ * MÃ CHỨNG TỪ CÓ THÁNG + NHÀ HÀNG CHO MỌI MÀN (khách chốt, chạy từ 01/01/2027): kho, PR/PO, kiểm kê,
+ * công nợ, tài sản, điều chỉnh, bút toán... theo đúng chuẩn của phiếu thu/chi:
+ *   [Mã phiếu]-[YYMM]-[Cửa hàng]-[STT 5 số]   vd NM-2701-NME-00001
+ * Xét theo NGÀY CHỨNG TỪ (giờ Việt Nam): chứng từ ngày trước 01/01/2027 lập bù sau đó vẫn theo mẫu
+ * và dãy số cũ (`legacyHead`), mã đã cấp không đổi.
+ */
+export const BRANCH_MONTH_CODE_START = "2027-01";
+
+export function documentCodeSeries(input: {
+  prefix: string;
+  /** Ngày chứng từ, hoặc chuỗi YYYY-MM[-DD] với chứng từ theo kỳ. */
+  date: Date | string;
+  branchCode?: string | null;
+  legacyHead: string;
+  legacyPad?: number;
+}) {
+  const month = typeof input.date === "string"
+    ? input.date.slice(0, 7)
+    : new Date(input.date.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 7);
+  const next = month >= BRANCH_MONTH_CODE_START;
+  const head = next ? `${input.prefix}-${month.slice(2, 4)}${month.slice(5, 7)}-${formatBranchCode3(input.branchCode)}-` : input.legacyHead;
+  const pad = next ? 5 : input.legacyPad ?? 4;
+  return { head, format: (seq: number) => head + String(seq).padStart(pad, "0") };
+}
+
 /** Bảng nào cũng tra được danh sách mã đã cấp theo prefix — đủ để cấp số kế tiếp. */
 type CodeQueryDelegate = {
   findMany: (args: {

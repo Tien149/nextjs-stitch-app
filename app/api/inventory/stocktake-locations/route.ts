@@ -262,7 +262,7 @@ export async function POST(request: Request) {
         const header = { stocktakeDate, branchCode, warehouseCode, locationCode, status: STOCKTAKE_PENDING, note: cleanText(body.note) || null };
         const sheet = existing
           ? await tx.stocktakeSession.update({ where: { id: existing.id }, data: header })
-          : await tx.stocktakeSession.create({ data: { ...header, code: await nextStocktakeCode(tx as unknown as TxClient, stocktakeDate), createdBy: auth.session.name } });
+          : await tx.stocktakeSession.create({ data: { ...header, code: await nextStocktakeCode(tx as unknown as TxClient, stocktakeDate, branchCode), createdBy: auth.session.name } });
         await tx.stocktakeLine.deleteMany({ where: { stocktakeId: sheet.id } });
         await tx.stocktakeLine.createMany({
           data: [...merged.values()].map((line) => ({

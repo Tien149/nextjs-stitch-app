@@ -61,7 +61,7 @@ type Voucher = {
   allocationMonths?: number | null;
   allocationStartPeriod?: string | null;
   recipientName?: string | null;
-  partnerAllocations?: Array<{ id: string; partnerCode: string; partnerName: string; amount: number; debtReference: string | null }>;
+  partnerAllocations?: Array<{ id: string; partnerCode: string; partnerName: string; amount: number; debtReference: string | null; note?: string | null }>;
   updatedAt: string;
 };
 
@@ -581,13 +581,16 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
   // Phiếu chi đại diện: một người nhận đi trả cho nhiều đối tác trên cùng một phiếu.
   const [multiPartnerMode, setMultiPartnerMode] = useState(false);
   const [recipientName, setRecipientName] = useState("");
-  const [allocationDraft, setAllocationDraft] = useState<Array<{ key: number; partnerCode: string; amount: string; debtReference: string }>>([
+  const [allocationDraft, setAllocationDraft] = useState<Array<{ key: number; partnerCode: string; amount: string; debtReference: string; partnerName?: string; note?: string | null }>>([
     { key: 1, partnerCode: "", amount: "", debtReference: "" },
   ]);
   const allocationTotal = allocationDraft.reduce((sum, line) => sum + (Number(line.amount) || 0), 0);
   const receiptPurposeHint = (RECEIPT_PURPOSES.find((purpose) => purpose.id === form.depositAction) || RECEIPT_PURPOSES[0]).hint;
   const canUseMultiPartner = form.voucherType === "PAYMENT" && !editingVoucher;
-  const isMultiPartnerActive = multiPartnerMode && canUseMultiPartner;
+  // Sửa phiếu thì kiểu một / nhiều đối tác theo đúng phiếu đã lập, không đổi qua lại.
+  const isMultiPartnerActive = editingVoucher
+    ? (editingVoucher.partnerAllocations?.length || 0) > 0
+    : multiPartnerMode && canUseMultiPartner;
   const paymentPurposeHint = (PAYMENT_PURPOSES.find((purpose) => purpose.id === form.debtAction) || PAYMENT_PURPOSES[0]).hint;
   /** Thu lại công nợ: gạch thẳng vào một khoản phải thu (khoản chi hộ, khách còn nợ). */
   const isDebtCollection = form.voucherType === "RECEIPT" && form.depositAction === DEBT_COLLECTION_PURPOSE;
@@ -812,6 +815,18 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
   const startEditVoucher = (voucher: Voucher) => {
     setMessage("");
     setEditingVoucher(voucher);
+    setMultiPartnerMode(false);
+    setRecipientName(voucher.recipientName || "");
+    setAllocationDraft(voucher.partnerAllocations?.length
+      ? voucher.partnerAllocations.map((line, index) => ({
+          key: index + 1,
+          partnerCode: line.partnerCode,
+          partnerName: line.partnerName,
+          amount: String(line.amount),
+          debtReference: line.debtReference || "",
+          note: line.note,
+        }))
+      : [{ key: 1, partnerCode: "", amount: "", debtReference: "" }]);
     setForm({
       voucherType: voucher.voucherType,
       shift: voucher.shift || "MORNING",
@@ -923,6 +938,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
           partnerCode: line.partnerCode,
           amount: Number(line.amount),
           debtReference: line.debtReference || undefined,
+          note: line.note || undefined,
         })),
       };
     }
@@ -935,6 +951,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               ...form,
+              ...multiPartnerPayload,
               documentChannel,
               action: "UPDATE",
               id: editingVoucher.id,
@@ -1526,7 +1543,13 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                         <SearchableSelect
                           value={line.partnerCode}
                           onChange={(partnerCode) => setAllocationDraft((current) => current.map((item) => item.key === line.key ? { ...item, partnerCode } : item))}
-                          options={partnerOptions.filter((partner) => partner.code).map((partner) => ({ value: partner.code, label: `${partner.code} - ${partner.name}` }))}
+                          options={[
+                            // Đối tác của phiếu cũ nay đã ngừng / khác nhóm vẫn phải hiện đúng tên.
+                            ...(line.partnerCode && !partnerOptions.some((partner) => partner.code === line.partnerCode)
+                              ? [{ value: line.partnerCode, label: `${line.partnerCode} - ${line.partnerName || line.partnerCode}` }]
+                              : []),
+                            ...partnerOptions.filter((partner) => partner.code).map((partner) => ({ value: partner.code, label: `${partner.code} - ${partner.name}` })),
+                          ]}
                           placeholder="Chọn đối tác"
                         />
                         <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2">
@@ -1566,7 +1589,7 @@ export function VoucherManagementPage({ documentChannel = "CASH" }: VoucherManag
                   </div>
                   <p className="text-[11px] font-medium text-slate-500">
                     Dòng có Mã công nợ sẽ gạch thẳng vào sổ nợ của đối tác đó khi phiếu được duyệt; để trống thì chỉ ghi chi cho đối tác, đối chiếu nợ sau.
-                    Mã công nợ có dạng <span className="font-bold">CNPT-YYYYMM-XXXX</span>, hoặc <span className="font-bold">CNPT-YYYYMM-XXXX/1</span>, <span className="font-bold">/2</span>... với từng dòng của phiếu nhiều hạng mục (hoặc <span className="font-bold">CN-&lt;mã tài sản&gt;</span>), phải đúng đối tác và cùng chi nhánh với phiếu.
+                    Mã công nợ có dạng <span className="font-bold">CNPT-YYMM-CH-XXXXX</span>, hoặc <span className="font-bold">CNPT-YYMM-CH-XXXXX/1</span>, <span className="font-bold">/2</span>... với từng dòng của phiếu nhiều hạng mục (hoặc <span className="font-bold">CN-&lt;mã tài sản&gt;</span>), hoặc mã phiếu nhập hàng <span className="font-bold">NM-YYMM-CH-XXXXX</span> như trên sổ công nợ; phải đúng đối tác và cùng chi nhánh với phiếu.
                   </p>
                 </div>
               ) : (

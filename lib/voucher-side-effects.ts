@@ -3,6 +3,7 @@ import { isAdvanceSettlementDebt } from "@/lib/employee-advance";
 import { branchCodeFromInternalPartner } from "@/lib/cost-reallocation";
 import { ensureInternalPartner } from "@/lib/internal-partner";
 import { buildAllocationSchedules } from "@/lib/phase3";
+import { findReceiptPayable } from "@/lib/purchase-receipt-payables";
 import { ADVANCE_RECEIVABLE_ACTION, PARTNER_COLLECTION_ACTION } from "@/lib/voucher-rules";
 
 /**
@@ -135,6 +136,36 @@ async function syncAdvanceReceivableDebt(
   });
 }
 
+/**
+ * Gạch công nợ nhập hàng theo PO bằng mã phiếu nhập NM-… (khách 31/12/2026: sổ công nợ hiện mã này mà
+ * điền vào phiếu chi thì báo không có). Trả về false khi mã không phải công nợ nhập hàng.
+ * Chỉ KIỂM, không ghi DebtSettlement: sổ đối tác trừ theo chính phiếu chi — xem findReceiptPayable.
+ */
+async function checkReceiptPayableLine(
+  tx: RawTxClient,
+  voucher: { id: string; voucherType: string; branchCode: string },
+  line: { debtReference: string; partnerCode: string | null; amount: number },
+) {
+  const payable = await findReceiptPayable(tx, line.debtReference, voucher.id);
+  if (!payable) return false;
+  if (voucher.voucherType !== "PAYMENT") {
+    throw new VoucherSideEffectError(`${payable.code} là công nợ nhập hàng PHẢI TRẢ ${payable.partnerName} — chỉ gạch được bằng phiếu CHI.`);
+  }
+  if (payable.branchCode !== voucher.branchCode) {
+    throw new VoucherSideEffectError(`Công nợ nhập hàng ${payable.code} nằm ở sổ cửa hàng ${payable.branchCode}, còn phiếu này lập ở ${voucher.branchCode}. Đổi ô Cửa hàng của phiếu sang ${payable.branchCode}, hoặc chọn khoản nợ của ${voucher.branchCode}.`);
+  }
+  if (line.partnerCode && line.partnerCode !== payable.partnerCode) {
+    throw new VoucherSideEffectError(`Công nợ nhập hàng ${payable.code} đứng tên ${payable.partnerCode} — ${payable.partnerName}, còn phiếu đang chọn đối tác ${line.partnerCode}. Sửa lại đối tác hoặc mã công nợ.`);
+  }
+  if (payable.remaining <= 0) {
+    throw new VoucherSideEffectError(`Công nợ nhập hàng ${payable.code} đã được trả đủ bằng phiếu chi khác.`);
+  }
+  if (Math.round(line.amount) > payable.remaining) {
+    throw new VoucherSideEffectError(`Phiếu ghi ${vnd(line.amount)} nhưng công nợ nhập hàng ${payable.code} chỉ còn ${vnd(payable.remaining)}. Hạ số tiền xuống tối đa ${vnd(payable.remaining)}, phần dôi ra tách sang dòng khác.`);
+  }
+  return true;
+}
+
 /** Gạch một khoản công nợ cho phiếu: dùng chung cho phiếu 1 đối tác lẫn từng dòng phân bổ. */
 async function settleDebtLine(
   tx: RawTxClient,
@@ -144,6 +175,9 @@ async function settleDebtLine(
 ) {
   const debt = await tx.debtRecord.findFirst({ where: { code: line.debtReference, deletedAt: null } });
   if (!debt) {
+    if (await checkReceiptPayableLine(tx, voucher, line)) return;
+    // Mỗi chiều một dạng mã: phiếu chi mà gợi ý CNTHU-<mã phiếu chi> thì phiếu còn chưa lưu, lấy đâu ra mã.
+    const codeForm = voucher.voucherType === "RECEIPT" ? "CNTHU-<mã phiếu chi hộ>" : "CNPT-…, CN-… hoặc mã phiếu nhập NM-…";
     const hint = await openDebtHint(tx, voucher, line.partnerCode);
     // Ô "Mã công nợ cần gạch" hay bị điền nhầm mã đối tác. Nhận ra được thì nói thẳng tên
     // đối tác đó ra, người dùng hiểu ngay mình vừa chép nhầm ô nào.
@@ -153,7 +187,7 @@ async function settleDebtLine(
     });
     if (partner) {
       throw new VoucherSideEffectError(
-        `[${line.debtReference}] là MÃ ĐỐI TÁC (${partner.name}), không phải mã khoản nợ. Ô này cần mã của từng KHOẢN NỢ — mỗi lần phát sinh một mã riêng, dạng CNTHU-<mã phiếu chi>. ${hint}`,
+        `[${line.debtReference}] là MÃ ĐỐI TÁC (${partner.name}), không phải mã khoản nợ. Ô này cần mã của từng KHOẢN NỢ — mỗi lần phát sinh một mã riêng, dạng ${codeForm}. ${hint}`,
       );
     }
     const trashed = await tx.debtRecord.findFirst({
@@ -166,7 +200,7 @@ async function settleDebtLine(
       );
     }
     throw new VoucherSideEffectError(
-      `Không có khoản nợ nào mang mã [${line.debtReference}]. Ô này cần mã KHOẢN NỢ lấy ở tab Công nợ (dạng CNTHU-<mã phiếu chi>), không phải mã đối tác hay mã phiếu. ${hint}`,
+      `Không có khoản nợ nào mang mã [${line.debtReference}]. Ô này cần mã KHOẢN NỢ lấy ở tab Công nợ (dạng ${codeForm}), không phải mã đối tác. ${hint}`,
     );
   }
   if (debt.branchCode !== voucher.branchCode) {
@@ -573,10 +607,14 @@ export async function applyVoucherSideEffects(
       if (!line.debtReference) continue;
       const debt = await tx.debtRecord.findFirst({ where: { code: line.debtReference, deletedAt: null }, select: { id: true } });
       if (debt && settledDebtIds.has(debt.id)) continue;
+      // Công nợ nhập hàng (NM-…) không trừ dần theo từng dòng nên hai dòng cùng mã phải kiểm bằng tổng.
+      const amount = debt ? line.amount : partnerAllocations
+        .filter((row) => row.debtReference === line.debtReference)
+        .reduce((sum, row) => sum + row.amount, 0);
       await settleDebtLine(tx, voucher, {
         debtReference: line.debtReference,
         partnerCode: line.partnerCode,
-        amount: line.amount,
+        amount,
       }, actor);
     }
   }

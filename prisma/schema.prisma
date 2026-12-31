@@ -409,6 +409,9 @@ model RevenueImportRow {
   productCode     String?
   productQuantity Float?
   inventoryStatus String?
+  /// Combo rã theo món con (khách 31/12/2026): món con và dòng combo ghép được với nhau cùng mang mã
+  /// combo (dòng combo mang chính mã của nó). Trống = bán lẻ / luật cũ. Xem lib/combo-children.ts.
+  comboCode       String?
   /// Ghi chú tự do của người dùng trên từng dòng doanh thu. Không tham gia vào bất kỳ phép
   /// tính nào — chỗ để đánh dấu khi soát tay một tháng dữ liệu ("đã đối chiếu", "chờ NCC").
   note            String?

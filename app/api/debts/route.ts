@@ -6,7 +6,7 @@ import { assertBranchAccess, requestedBranch } from "@/lib/accounting";
 import { buildAllocationSchedules, cleanText, isPeriodLocked, normalizePeriod, toDate, toNumber } from "@/lib/phase3";
 import { writeAuditLog } from "@/lib/audit-log";
 import { softDeleteRecord, SoftDeleteError } from "@/lib/soft-delete";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { stripDebtLineSuffix } from "@/lib/debt-group";
 import { ADVANCE_SETTLEMENT_CODE_PREFIX, ADVANCE_SETTLEMENT_DEBT_TYPE, ADVANCE_SETTLEMENT_SOURCE, isAdvanceSettlementDebt } from "@/lib/employee-advance";
 import { PROFIT_DISTRIBUTION_CODE_PREFIX, PROFIT_DISTRIBUTION_DEBT_TYPE, PROFIT_DISTRIBUTION_SOURCE, isProfitDistributionDebt } from "@/lib/profit-distribution";
@@ -253,7 +253,10 @@ export async function POST(request: Request) {
     // ở vài luồng (xoá phiếu phân bổ, rollback import) nên COUNT tụt và cấp trúng mã đang sống.
     // Vẫn giữ retry cho trường hợp hai người tạo cùng lúc lấy trúng một số. Phiếu nhiều dòng
     // cấp MỘT số phiếu rồi gắn "/1", "/2"... và ghi cả cụm trong một transaction.
-    const prefix = `${isAdvanceSettlement ? ADVANCE_SETTLEMENT_CODE_PREFIX : isProfitDistribution ? PROFIT_DISTRIBUTION_CODE_PREFIX : debtType === "PAYABLE" ? "CNPT" : "CNTHU"}-${documentDate.toISOString().slice(0, 7).replace("-", "")}-`;
+    const debtPrefix = isAdvanceSettlement ? ADVANCE_SETTLEMENT_CODE_PREFIX : isProfitDistribution ? PROFIT_DISTRIBUTION_CODE_PREFIX : debtType === "PAYABLE" ? "CNPT" : "CNTHU";
+    const { head: prefix, format: formatDebtCode } = documentCodeSeries({
+      prefix: debtPrefix, date: documentDate, branchCode, legacyHead: `${debtPrefix}-${documentDate.toISOString().slice(0, 7).replace("-", "")}-`,
+    });
     const multiLine = lines.length > 1;
     let created: Awaited<ReturnType<typeof prisma.debtRecord.create>>[] | null = null;
     let groupCode = "";
@@ -266,7 +269,7 @@ export async function POST(request: Request) {
         select: { code: true },
       });
       const issued = issuedCodes.map((row) => stripDebtLineSuffix(row.code));
-      groupCode = prefix + String(nextSeqFromCodes(issued, prefix) + attempt).padStart(4, "0");
+      groupCode = formatDebtCode(nextSeqFromCodes(issued, prefix) + attempt);
       try {
         created = await prisma.$transaction(async (tx) => {
           const records = [];

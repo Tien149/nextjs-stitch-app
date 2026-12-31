@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/custom-client";
 import type { TxClient } from "@/lib/prisma";
 import { latestKnownUnitCost, reverseStockEffect } from "@/lib/inventory-stock";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { EXPLOSION_PENDING, explodedRunOf, semiFinishedWithRecipeChecker } from "@/lib/explosion-sources";
 import { STOCKTAKE_APPROVED, STOCKTAKE_PENDING } from "@/lib/stocktake-status";
 import { loadNonInventoryRevenueGroups, tracksInventory, type CategoryLookupClient } from "@/lib/revenue-source";
@@ -48,10 +48,10 @@ export function formatVnDateTime(date: Date) {
   return `${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())} ${pad(local.getUTCDate())}/${pad(local.getUTCMonth() + 1)}/${local.getUTCFullYear()}`;
 }
 
-export async function nextStocktakeBatchCode(tx: Tx, cutoffAt: Date) {
-  const head = `KKT-${cutoffAt.getUTCFullYear()}-`;
+export async function nextStocktakeBatchCode(tx: Tx, cutoffAt: Date, branchCode: string) {
+  const { head, format } = documentCodeSeries({ prefix: "KKT", date: cutoffAt, branchCode, legacyHead: `KKT-${cutoffAt.getUTCFullYear()}-` });
   const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "StocktakeBatch" WHERE "code" LIKE ${head + "%"}`;
-  return head + String(nextSeqFromCodes(rows.map((row) => row.code), head)).padStart(4, "0");
+  return format(nextSeqFromCodes(rows.map((row) => row.code), head));
 }
 
 /**
@@ -322,7 +322,7 @@ export async function approveStocktakeBatch(
     batchError(`Kho ${preview.warehouseCode} đã có đợt ${later.code} chốt lúc ${formatVnDateTime(later.cutoffAt)} — không duyệt được đợt có giờ chốt sớm hơn hoặc bằng. Mở lại đợt đó trước.`);
   }
 
-  const code = await nextStocktakeBatchCode(tx, preview.cutoffAt);
+  const code = await nextStocktakeBatchCode(tx, preview.cutoffAt, preview.branchCode);
   const batch = await tx.stocktakeBatch.create({
     data: {
       code,

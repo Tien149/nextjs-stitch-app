@@ -2,7 +2,7 @@ import { prisma, prismaRaw } from "@/lib/prisma";
 import { businessError, isPeriodLocked } from "@/lib/phase3";
 import { postJournalEntry } from "@/lib/accounting";
 import { isAdvanceSettlementDebt } from "@/lib/employee-advance";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { roundVnd } from "@/lib/round-vnd";
 
 /**
@@ -65,14 +65,14 @@ export async function createDebtTransfer(input: CreateInput, actor: string) {
   if (!to || to.status !== "ACTIVE") businessError(`Đối tác nhận [${input.toPartnerCode}] không tồn tại hoặc đã ngừng hoạt động.`);
 
   const month = input.documentDate.toISOString().slice(0, 7).replace("-", "");
-  const head = `${DEBT_TRANSFER_PREFIX}-${month}-`;
+  const { head, format } = documentCodeSeries({ prefix: DEBT_TRANSFER_PREFIX, date: input.documentDate, branchCode: input.branchCode, legacyHead: `${DEBT_TRANSFER_PREFIX}-${month}-` });
 
   return prisma.$transaction(async (tx) => {
     const [transferCodes, debtCodes] = await Promise.all([
       tx.debtTransfer.findMany({ where: { code: { startsWith: head } }, select: { code: true } }),
       tx.debtRecord.findMany({ where: { code: { startsWith: head }, deletedAt: undefined }, select: { code: true } }),
     ]);
-    const code = `${head}${String(nextSeqFromCodes([...transferCodes, ...debtCodes].map((row) => row.code), head)).padStart(4, "0")}`;
+    const code = format(nextSeqFromCodes([...transferCodes, ...debtCodes].map((row) => row.code), head));
     const transfer = await tx.debtTransfer.create({
       data: {
         code, branchCode: input.branchCode, documentDate: input.documentDate,

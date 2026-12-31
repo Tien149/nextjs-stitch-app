@@ -224,8 +224,10 @@ export async function loadDebtOverview({ branchCode, range, partnerCode }: { bra
   const settlementLines = settlementVouchers.map((item) => {
     const applied = settledByVoucher.get(item.id);
     const partner = item.partnerCode || applied?.partnerCodes[0] || null;
-    const excess = Math.round(item.amount - (applied?.amount || 0));
-    const detail = applied && applied.debtCodes.length > 0 ? ` · gạch ${applied.debtCodes.join(", ")}` : "";
+    // Gạch công nợ nhập hàng (NM-…) không có DebtSettlement: mã đã được kiểm lúc duyệt, không phải trả dư.
+    const receiptReference = !applied && item.debtAction === "SETTLE" ? item.debtReference : null;
+    const excess = receiptReference ? 0 : Math.round(item.amount - (applied?.amount || 0));
+    const detail = applied && applied.debtCodes.length > 0 ? ` · gạch ${applied.debtCodes.join(", ")}` : receiptReference ? ` · gạch ${receiptReference}` : "";
     const excessNote = excess > 0
       ? ` · ${item.debtAction === PARTNER_COLLECTION_ACTION ? "thu dư" : "trả dư"} ${money(excess)} (không còn khoản nào để gạch)`
       : "";

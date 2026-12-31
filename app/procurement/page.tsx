@@ -50,7 +50,7 @@ type DeleteTarget = { type: "REQUEST" | "ORDER" | "QUOTE"; id: string; title: st
 /** Một dòng hàng trên form PR nhiều dòng. */
 /** supplierCode: NCC riêng của dòng (từ dòng mẫu, khách 23/10/2026); trống = NCC của phiếu. */
 /** `uid`: khoá React ổn định — dòng mới chèn lên đầu nên không dùng chỉ số làm key được. */
-type RequestRow = { uid: string; itemId: string; unitCode: string; quantity: string; estimatedUnitCost: string; imageUrl: string; supplierCode?: string };
+type RequestRow = { uid: string; itemId: string; unitCode: string; quantity: string; estimatedUnitCost: string; imageUrl: string; supplierCode?: string; note?: string };
 
 /** Số lượng + ĐVT đặt hàng của một dòng PR / báo giá / PO để hiển thị ("1 KG", không phải "1.000 GR"). */
 const qtyText = (quantity: number, line: UnitFields & { item?: { unit: string } | null }) => `${qty(toPurchaseQuantity(quantity, line))} ${purchaseLineUnit(line)}`;
@@ -908,6 +908,7 @@ export default function ProcurementPage() {
       estimatedUnitCost: String(toPurchasePrice(line.estimatedUnitCost, line)),
       imageUrl: line.imageUrl || "",
       supplierCode: line.supplierCode || "",
+      note: line.note || "",
     })));
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -916,7 +917,7 @@ export default function ProcurementPage() {
     event.preventDefault();
     const lines = requestRows
       .filter((row) => row.itemId && Number(row.quantity) > 0)
-      .map((row) => ({ itemId: row.itemId, unitCode: row.unitCode || undefined, quantity: row.quantity, estimatedUnitCost: row.estimatedUnitCost, imageUrl: row.imageUrl, supplierCode: row.supplierCode || "" }));
+      .map((row) => ({ itemId: row.itemId, unitCode: row.unitCode || undefined, quantity: row.quantity, estimatedUnitCost: row.estimatedUnitCost, imageUrl: row.imageUrl, supplierCode: row.supplierCode || "", note: row.note || "" }));
     if (lines.length === 0) {
       setMessage("Chọn ít nhất một mặt hàng và số lượng lớn hơn 0.");
       return;
@@ -1600,6 +1601,10 @@ export default function ProcurementPage() {
                             onChange={(e) => setRequestRows(requestRows.map((candidate, rowIndex) => rowIndex === index ? { ...candidate, estimatedUnitCost: e.target.value } : candidate))} />
                         </label>
                       </div>
+                      <label className="block text-[11px] font-bold text-slate-600">Ghi chú
+                        <input className="control" value={row.note || ""} placeholder="Không bắt buộc"
+                          onChange={(e) => setRequestRows(requestRows.map((candidate, rowIndex) => rowIndex === index ? { ...candidate, note: e.target.value } : candidate))} />
+                      </label>
                       {suggestion && (
                         <p className="text-[11px] text-slate-500">
                           Đề xuất <b className="text-slate-700">{unitPrice(suggestion.price)} đ/{rowItem?.unit}</b> {priceSourceLabel(suggestion)}.
@@ -1645,6 +1650,7 @@ export default function ProcurementPage() {
                               {rowItem?.requiresImage && (
                                 <input type="url" className="control !mt-1" placeholder="URL hình ảnh (bắt buộc) https://..." value={row.imageUrl} required onChange={(e) => patch({ imageUrl: e.target.value })} />
                               )}
+                              <input className="control !mt-1" placeholder="Ghi chú (không bắt buộc)" aria-label="Ghi chú" value={row.note || ""} onChange={(e) => patch({ note: e.target.value })} />
                             </td>
                             <td className="px-2 py-1.5">
                               {unitOptions.length > 1 ? (

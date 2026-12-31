@@ -1,6 +1,6 @@
 import type { TxClient } from "@/lib/prisma";
 import { isExplosionIssueType, refreshTransferExplosionStatus } from "@/lib/explosion-sources";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { safeConversionRate } from "@/lib/unit-conversion";
 import { resolveVatAmount } from "@/lib/inventory-vat";
 import { roundVnd } from "@/lib/money-rounding";
@@ -144,13 +144,13 @@ export function isOutboundStockType(value: string) {
 }
 
 /**
- * Mã chứng từ kho kế tiếp: max + 1 trong đúng chuỗi `PREFIX-YYYY-`.
+ * Mã chứng từ kho kế tiếp: max + 1 trong đúng chuỗi mã (documentCodeSeries: từ 2027 là `PREFIX-YYMM-CH-`).
  * Không dùng COUNT + 1: xoá/rollback làm COUNT tụt xuống và mã cấp lại đâm trúng
  * phiếu đang sống (đúng lớp lỗi "Dữ liệu bị trùng" của phiếu tiền, đã sửa 19/08).
  * Tra bằng SQL thô để thấy cả phiếu đã xoá mềm — ràng buộc unique tính cả chúng.
  */
-export async function nextStockDocCode(tx: Tx, prefix: string, docDate: Date) {
-  const head = `${prefix}-${docDate.getUTCFullYear()}-`;
+export async function nextStockDocCode(tx: Tx, prefix: string, docDate: Date, branchCode: string) {
+  const { head, format } = documentCodeSeries({ prefix, date: docDate, branchCode, legacyHead: `${prefix}-${docDate.getUTCFullYear()}-` });
   // Phiếu điều chuyển chờ duyệt giữ chỗ mã DCK trước khi có phiếu kho (lib/inventory-transfer-request.ts)
   // nên phải đếm cả bảng đó, không thì phiếu lập sau đâm trùng mã lúc được duyệt.
   const rows = await tx.$queryRaw<Array<{ code: string }>>`
@@ -164,14 +164,14 @@ export async function nextStockDocCode(tx: Tx, prefix: string, docDate: Date) {
     .map((row) => /^(\d+)/.exec(row.code.slice(head.length))?.[1])
     .filter((seq): seq is string => Boolean(seq))
     .map((seq) => head + seq);
-  return head + String(nextSeqFromCodes(normalizedCodes, head)).padStart(4, "0");
+  return format(nextSeqFromCodes(normalizedCodes, head));
 }
 
-/** Cùng luật max + 1 cho số phiếu kiểm kê kho (KK-YYYY-####). */
-export async function nextStocktakeCode(tx: Tx, docDate: Date) {
-  const head = `KK-${docDate.getUTCFullYear()}-`;
+/** Cùng luật max + 1 cho số phiếu kiểm kê kho (KK-YYMM-CH-#####, trước 2027 là KK-YYYY-####). */
+export async function nextStocktakeCode(tx: Tx, docDate: Date, branchCode: string) {
+  const { head, format } = documentCodeSeries({ prefix: "KK", date: docDate, branchCode, legacyHead: `KK-${docDate.getUTCFullYear()}-` });
   const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "StocktakeSession" WHERE "code" LIKE ${head + "%"}`;
-  return head + String(nextSeqFromCodes(rows.map((row) => row.code), head)).padStart(4, "0");
+  return format(nextSeqFromCodes(rows.map((row) => row.code), head));
 }
 
 function stockError(message: string): never {

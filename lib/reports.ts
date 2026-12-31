@@ -2705,7 +2705,7 @@ export async function getRevenueImportExport(from: string, to: string, branchCod
       "Thuế": row.vatAmount || "",
       "Tổng tiền": row.netAmount,
       // Ghi chú hệ thống tự thêm lúc nạp (món con combo) không phải của file: bỏ ra.
-      "Ghi chú": (row.note || "").replace(/\s*(?:·\s*)?Món con combo .*? — không rã \(rã theo dòng combo\)/, "").trim(),
+      "Ghi chú": (row.note || "").replace(/\s*(?:·\s*)?Món con combo .*? — (?:không rã|rã theo món con) \([^)]*\)/, "").trim(),
     };
   });
   return { from, to, branchCode, rows: data, truncated: rows.length >= 60000 };

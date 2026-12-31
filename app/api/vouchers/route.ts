@@ -609,7 +609,7 @@ export async function POST(request: Request) {
     // đúng nghiệp vụ "anh A nhận một cục tiền đi trả 10 NCC" khách mô tả.
     const recipientName = cleanText(body.recipientName);
     const rawAllocations = Array.isArray(body.allocations) ? body.allocations as Array<Record<string, unknown>> : [];
-    let partnerAllocations: Array<{ partnerCode: string; partnerName: string; amount: number; debtReference: string | null; note: string | null }> = [];
+    let partnerAllocations: PartnerAllocationLine[] = [];
     if (rawAllocations.length > 0) {
       if (voucherType !== "PAYMENT") {
         return NextResponse.json({ error: "Danh sách nhiều đối tác chỉ dùng cho phiếu Chi" }, { status: 400 });
@@ -623,36 +623,9 @@ export async function POST(request: Request) {
             : "Phiếu chi nhiều đối tác chưa dùng được nội dung Chi hộ. Hãy lập phiếu chi hộ riêng.",
         }, { status: 400 });
       }
-      const lineCodes = rawAllocations.map((line) => cleanText(line.partnerCode).toUpperCase()).filter(Boolean);
-      if (lineCodes.length !== rawAllocations.length) {
-        return NextResponse.json({ error: "Mỗi dòng phân bổ phải có Mã đối tác" }, { status: 400 });
-      }
-      const linePartners = await prisma.masterDataItem.findMany({
-        where: { type: "PARTNER", code: { in: [...new Set(lineCodes)] }, status: "ACTIVE", deletedAt: null },
-        select: { code: true, name: true },
-      });
-      const partnerByCode = new Map(linePartners.map((row) => [row.code, row]));
-      partnerAllocations = rawAllocations.map((line) => ({
-        partnerCode: cleanText(line.partnerCode).toUpperCase(),
-        partnerName: partnerByCode.get(cleanText(line.partnerCode).toUpperCase())?.name || "",
-        amount: toAmount(line.amount),
-        debtReference: cleanText(line.debtReference) || null,
-        note: cleanText(line.note) || null,
-      }));
-      const badPartner = partnerAllocations.find((line) => !line.partnerName);
-      if (badPartner) {
-        return NextResponse.json({ error: `Đối tác [${badPartner.partnerCode}] không tồn tại hoặc đã ngừng hoạt động` }, { status: 400 });
-      }
-      const badAmount = partnerAllocations.find((line) => line.amount <= 0);
-      if (badAmount) {
-        return NextResponse.json({ error: `Số tiền của đối tác [${badAmount.partnerCode}] phải lớn hơn 0` }, { status: 400 });
-      }
-      const allocationTotal = partnerAllocations.reduce((sum, line) => sum + line.amount, 0);
-      if (Math.abs(allocationTotal - amount) > 1) {
-        return NextResponse.json({
-          error: `Tổng các dòng phân bổ (${Math.round(allocationTotal).toLocaleString("vi-VN")} đ) phải bằng số tiền phiếu (${Math.round(amount).toLocaleString("vi-VN")} đ)`,
-        }, { status: 400 });
-      }
+      const parsed = await parsePartnerAllocations(rawAllocations, amount);
+      if (parsed.error) return NextResponse.json({ error: parsed.error }, { status: 400 });
+      partnerAllocations = parsed.lines;
     }
 
     // Phiếu tạo thủ công luôn được duyệt ngay. Không tin status do client gửi;
@@ -698,7 +671,7 @@ export async function POST(request: Request) {
           if (partnerAllocations.length > 0) {
             // Dòng phân bổ phải nằm trước side effects: gạch nợ đọc từ chính bảng này.
             await tx.voucherAllocation.createMany({
-              data: partnerAllocations.map((line) => ({ ...line, voucherId: created.id })),
+              data: allocationRows(created.id, partnerAllocations),
             });
           }
           await applyVoucherSideEffects(tx, created, auth.session.name);
@@ -737,6 +710,49 @@ export async function POST(request: Request) {
   }
 }
 
+type PartnerAllocationLine = { partnerCode: string; partnerName: string; amount: number; debtReference: string | null; note: string | null };
+
+/**
+ * Đọc và kiểm danh sách nhiều đối tác của phiếu — dùng chung cho lập phiếu và sửa phiếu.
+ * `keepPartners`: đối tác phiếu đang có sẵn (mã → tên), giữ được dù nay đã ngừng hoạt động.
+ */
+async function parsePartnerAllocations(
+  raw: Array<Record<string, unknown>>,
+  amount: number,
+  keepPartners: Map<string, string> = new Map(),
+): Promise<{ error: string | null; lines: PartnerAllocationLine[] }> {
+  const fail = (error: string) => ({ error, lines: [] });
+  const codeOf = (line: Record<string, unknown>) => cleanText(line.partnerCode).toUpperCase();
+  if (raw.some((line) => !codeOf(line))) return fail("Mỗi dòng phân bổ phải có Mã đối tác");
+  const linePartners = await prisma.masterDataItem.findMany({
+    where: { type: "PARTNER", code: { in: [...new Set(raw.map(codeOf))] }, status: "ACTIVE", deletedAt: null },
+    select: { code: true, name: true },
+  });
+  const nameByCode = new Map([...keepPartners, ...linePartners.map((row) => [row.code, row.name] as const)]);
+  const lines = raw.map((line) => ({
+    partnerCode: codeOf(line),
+    partnerName: nameByCode.get(codeOf(line)) || "",
+    amount: toAmount(line.amount),
+    debtReference: cleanText(line.debtReference) || null,
+    note: cleanText(line.note) || null,
+  }));
+  const badPartner = lines.find((line) => !line.partnerName);
+  if (badPartner) return fail(`Đối tác [${badPartner.partnerCode}] không tồn tại hoặc đã ngừng hoạt động`);
+  const badAmount = lines.find((line) => line.amount <= 0);
+  if (badAmount) return fail(`Số tiền của đối tác [${badAmount.partnerCode}] phải lớn hơn 0`);
+  const total = lines.reduce((sum, line) => sum + line.amount, 0);
+  if (Math.abs(total - amount) > 1) {
+    return fail(`Tổng các dòng phân bổ (${Math.round(total).toLocaleString("vi-VN")} đ) phải bằng số tiền phiếu (${Math.round(amount).toLocaleString("vi-VN")} đ)`);
+  }
+  return { error: null, lines };
+}
+
+/** Giờ tạo lệch nhau 1ms theo thứ tự dòng: danh sách đọc lại xếp theo createdAt, không thì xáo trộn. */
+function allocationRows(voucherId: string, lines: PartnerAllocationLine[]) {
+  const base = Date.now();
+  return lines.map((line, index) => ({ ...line, voucherId, createdAt: new Date(base + index) }));
+}
+
 /**
  * Sửa thông tin nghiệp vụ của chứng từ chưa ghi sổ.
  * Trường nào không gửi lên thì giữ nguyên giá trị cũ.
@@ -745,16 +761,28 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
   const current = await prisma.financialVoucher.findUnique({ where: { id } });
   if (!current) return NextResponse.json({ error: "Không tìm thấy chứng từ" }, { status: 404 });
 
-  // Phiếu đại diện nhiều đối tác: số tiền và danh sách phân bổ dính chặt vào sổ nợ từng dòng,
-  // sửa lệch nhau sẽ làm tổng phiếu khác tổng phân bổ. Muốn đổi thì hủy phiếu và lập lại.
-  const allocationCount = await prisma.voucherAllocation.count({ where: { voucherId: id } });
-  if (allocationCount > 0) {
+  // Phiếu đại diện nhiều đối tác: sửa được từng dòng như lúc lập (khách 31/12/2026), nhưng số tiền
+  // phiếu phải luôn bằng tổng các dòng — đổi số tiền mà không gửi danh sách thì chặn.
+  const currentAllocations = await prisma.voucherAllocation.findMany({ where: { voucherId: id }, orderBy: { createdAt: "asc" } });
+  const allocationCount = currentAllocations.length;
+  let nextAllocations: PartnerAllocationLine[] | null = null;
+  if (body.allocations !== undefined) {
+    if (allocationCount === 0) {
+      return NextResponse.json({ error: "Phiếu một đối tác không đổi sang nhiều đối tác được. Hãy hủy phiếu và lập phiếu mới." }, { status: 400 });
+    }
+    const raw = Array.isArray(body.allocations) ? body.allocations as Array<Record<string, unknown>> : [];
+    if (raw.length === 0) return NextResponse.json({ error: "Phiếu nhiều đối tác phải còn ít nhất một dòng" }, { status: 400 });
+    const parsed = await parsePartnerAllocations(
+      raw,
+      body.amount === undefined ? current.amount : toAmount(body.amount),
+      new Map(currentAllocations.map((line) => [line.partnerCode, line.partnerName])),
+    );
+    if (parsed.error) return NextResponse.json({ error: parsed.error }, { status: 400 });
+    nextAllocations = parsed.lines;
+  } else if (allocationCount > 0) {
     const changesAmount = body.amount !== undefined && Math.abs(toAmount(body.amount) - current.amount) > 1;
-    const changesPartner = body.partnerCode !== undefined || body.allocations !== undefined;
-    if (changesAmount || changesPartner) {
-      return NextResponse.json({
-        error: "Phiếu chi nhiều đối tác không sửa được số tiền hoặc danh sách phân bổ. Hãy hủy phiếu và lập phiếu mới.",
-      }, { status: 400 });
+    if (changesAmount || body.partnerCode !== undefined) {
+      return NextResponse.json({ error: "Trang đang mở là bản cũ, chưa sửa được phiếu nhiều đối tác. Hãy tải lại trang rồi bấm Sửa lại." }, { status: 400 });
     }
   }
 
@@ -822,12 +850,15 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
     );
   }
 
-  const partnerName = body.partnerName === undefined ? current.partnerName : cleanText(body.partnerName);
+  const recipientName = nextAllocations && body.recipientName !== undefined ? cleanText(body.recipientName) || null : current.recipientName;
+  const partnerName = nextAllocations
+    ? (recipientName || (current.recipientName ? `${nextAllocations.length} đối tác` : current.partnerName.replace(/^\d+(?= đối tác)/, String(nextAllocations.length))))
+    : body.partnerName === undefined ? current.partnerName : cleanText(body.partnerName);
   const branchCode = body.branchCode === undefined ? current.branchCode : cleanText(body.branchCode);
   const moneySourceCode = body.moneySourceCode === undefined ? current.moneySourceCode : cleanText(body.moneySourceCode);
   const description = body.description === undefined ? current.description : cleanText(body.description);
   const amount = body.amount === undefined ? current.amount : toAmount(body.amount);
-  const partnerCode = body.partnerCode === undefined ? current.partnerCode : cleanText(body.partnerCode) || null;
+  const partnerCode = nextAllocations ? null : body.partnerCode === undefined ? current.partnerCode : cleanText(body.partnerCode) || null;
   const categoryCode = body.categoryCode === undefined ? current.categoryCode || "" : cleanText(body.categoryCode);
   const pnlItemCode = VOUCHER_PNL_GROUPS[current.voucherType]
     ? (body.pnlItemCode === undefined ? current.pnlItemCode || "" : cleanText(body.pnlItemCode))
@@ -1023,6 +1054,7 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
     depositCode: depositAction ? (body.depositCode === undefined ? current.depositCode : (cleanText(body.depositCode) || null)) : null,
     partnerCode,
     partnerName: partnerName || UNDECLARED_PARTNER_NAME,
+    recipientName,
     branchCode,
     moneySourceCode,
     categoryCode: categoryCode || null,
@@ -1069,6 +1101,12 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
         },
       });
 
+      // Thay dòng sau khi đã hoàn tác gạch nợ cũ và trước khi áp lại: gạch nợ đọc từ bảng này.
+      if (nextAllocations) {
+        await tx.voucherAllocation.deleteMany({ where: { voucherId: id } });
+        await tx.voucherAllocation.createMany({ data: allocationRows(id, nextAllocations) });
+      }
+
       if (latest.status === "APPROVED") await applyVoucherSideEffects(tx, updated, session.name);
 
       // Phiếu sinh từ sao kê: số tiền nằm cả ở dòng sổ sao kê, không đồng bộ thì màn
@@ -1092,6 +1130,10 @@ async function updateVoucher(session: DemoSession, id: string, body: Record<stri
             previousApprovedBy: latest.approvedBy,
             autoReapprovedBy: latest.status === "APPROVED" ? session.name : null,
             bankStatementSync: bankSync,
+            ...(nextAllocations ? {
+              allocationsBefore: currentAllocations.map((line) => ({ partnerCode: line.partnerCode, amount: line.amount, debtReference: line.debtReference })),
+              allocationsAfter: nextAllocations.map((line) => ({ partnerCode: line.partnerCode, amount: line.amount, debtReference: line.debtReference })),
+            } : {}),
             before: { voucherDate: latest.voucherDate, shift: latest.shift, partnerCode: latest.partnerCode, partnerName: latest.partnerName, branchCode: latest.branchCode, moneySourceCode: latest.moneySourceCode, categoryCode: latest.categoryCode, pnlItemCode: latest.pnlItemCode, departmentCode: latest.departmentCode, debtAction: latest.debtAction, receivablePartnerCode: latest.receivablePartnerCode, amount: latest.amount, description: latest.description },
             after: { voucherDate, shift: shiftValue, partnerCode, partnerName, branchCode, moneySourceCode, categoryCode, pnlItemCode, departmentCode: data.departmentCode, debtAction, receivablePartnerCode: receivablePartner?.code || null, amount, description },
           },

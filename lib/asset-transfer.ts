@@ -2,7 +2,7 @@ import { prisma, type TxClient } from "@/lib/prisma";
 import { ensureInternalPartner } from "@/lib/internal-partner";
 import { INTERNAL_PAYABLE_ACCOUNT, INTERNAL_RECEIVABLE_ACCOUNT, internalPartnerCode } from "@/lib/cost-reallocation";
 import { addPeriod, businessError, findClosedPeriod, closedPeriodMessage, periodFromDate } from "@/lib/phase3";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { roundVnd } from "@/lib/round-vnd";
 
 /**
@@ -124,11 +124,11 @@ export async function isToolAssetGroup(client: Pick<TxClient, "masterDataItem">,
   return ["CCDC", "TOOL"].includes((group?.group || "").toUpperCase());
 }
 
-/** Mã phiếu DCTS-YYYYMM-xxxx — max + 1, đọc thô để thấy cả mã đã huỷ. */
-async function nextTransferCode(tx: TxClient, transferDate: Date) {
-  const prefix = `DCTS-${periodFromDate(transferDate).replace("-", "")}-`;
+/** Mã phiếu DCTS-YYMM-CH-xxxxx (trước 2027: DCTS-YYYYMM-xxxx) — max + 1, đọc thô để thấy cả mã đã huỷ. */
+async function nextTransferCode(tx: TxClient, transferDate: Date, branchCode: string) {
+  const { head: prefix, format } = documentCodeSeries({ prefix: "DCTS", date: transferDate, branchCode, legacyHead: `DCTS-${periodFromDate(transferDate).replace("-", "")}-` });
   const rows = await tx.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "AssetTransfer" WHERE "code" LIKE ${prefix + "%"}`;
-  return prefix + String(nextSeqFromCodes(rows.map((row) => row.code), prefix)).padStart(4, "0");
+  return format(nextSeqFromCodes(rows.map((row) => row.code), prefix));
 }
 
 /** Đợt kế tiếp của mã — tính cả đợt đã xoá mềm vì (code, lotNo) là duy nhất cả với bản đã xoá. */
@@ -201,7 +201,7 @@ export async function createAssetTransfer(tx: TxClient, input: AssetTransferInpu
 
   const plan = planAssetTransfer(asset, input.quantity, runs.length);
   const isTool = await isToolAssetGroup(tx, asset.assetGroup);
-  const code = await nextTransferCode(tx, input.transferDate);
+  const code = await nextTransferCode(tx, input.transferDate, fromBranchCode);
   const transfer = await tx.assetTransfer.create({
     data: {
       code,

@@ -49,6 +49,8 @@ export type ExplosionRecipe = {
   stoppedFrom?: Date | string | null;
   status: string;
   sellingPrice?: number;
+  /** Combo dựng từ món con thực bán (lib/combo-children) — là combo kể cả khi món con toàn hàng mua sẵn. */
+  combo?: boolean;
   lines: ExplosionRecipeLine[];
 };
 
@@ -484,7 +486,7 @@ export type DepartmentRules = {
 
 /** Combo = định lượng có ít nhất một thành phần là THÀNH PHẨM (món ghép từ món). */
 export function isComboRecipe(recipe: ExplosionRecipe) {
-  return recipe.lines.some((line) => up(line.item.itemType) === "FINISHED");
+  return recipe.combo === true || recipe.lines.some((line) => up(line.item.itemType) === "FINISHED");
 }
 
 /**

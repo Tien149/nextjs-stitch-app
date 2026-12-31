@@ -6,7 +6,7 @@ import type { DemoSession } from "@/lib/auth-demo";
 import { assertBranchAccess, branchFilterForSession, ensureDefaultAccounts } from "@/lib/accounting";
 import { cleanText, isPeriodLocked, periodFromDate, toDate, toNumber } from "@/lib/phase3";
 import { writeAuditLog } from "@/lib/audit-log";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { journalIsBalanced, type PlannedJournal } from "@/lib/cost-reallocation";
 import { money } from "@/lib/format-number";
 import { findExpenseForPnlItem, postedExpenseForPnlItem } from "@/lib/expense-summary";
@@ -92,10 +92,10 @@ async function planReclass(session: DemoSession, input: ParsedReclass, current: 
   return { ok: true as const, plan: { ...input, period, journal, accountIdByCode } };
 }
 
-async function nextCode(tx: RawTxClient, period: string) {
-  const prefix = `DCHM-${period.replace("-", "")}-`;
+async function nextCode(tx: RawTxClient, period: string, branchCode: string) {
+  const { head: prefix, format } = documentCodeSeries({ prefix: "DCHM", date: period, branchCode, legacyHead: `DCHM-${period.replace("-", "")}-` });
   const issued = await tx.pnlReclassification.findMany({ where: { code: { startsWith: prefix } }, select: { code: true } });
-  return prefix + String(nextSeqFromCodes(issued.map((row) => row.code), prefix)).padStart(4, "0");
+  return format(nextSeqFromCodes(issued.map((row) => row.code), prefix));
 }
 
 async function postJournal(tx: RawTxClient, id: string, code: string, plan: ParsedReclass & { period: string; journal: PlannedJournal; accountIdByCode: Map<string, string> }, createdBy: string) {
@@ -160,7 +160,7 @@ export async function POST(request: Request) {
     if (!planned.ok) return planned.response;
     const { plan } = planned;
     const created = await prismaRaw.$transaction(async (tx) => {
-      const code = await nextCode(tx, plan.period);
+      const code = await nextCode(tx, plan.period, plan.branchCode);
       const record = await tx.pnlReclassification.create({
         data: {
           code, documentDate: plan.documentDate, period: plan.period, branchCode: plan.branchCode,
@@ -202,7 +202,7 @@ export async function PUT(request: Request) {
     const { plan } = planned;
     const updated = await prismaRaw.$transaction(async (tx) => {
       await unpostJournal(tx, current.id);
-      const code = plan.period === current.period ? current.code : await nextCode(tx, plan.period);
+      const code = plan.period === current.period ? current.code : await nextCode(tx, plan.period, plan.branchCode);
       const record = await tx.pnlReclassification.update({
         where: { id: current.id },
         data: {

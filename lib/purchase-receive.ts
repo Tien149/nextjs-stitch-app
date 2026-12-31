@@ -231,7 +231,7 @@ export async function postOrdersReceive(tx: TxClient, session: DemoSession, plan
   // đầu kỳ bị tính ngược sai), kèm khoá dòng tồn và kiểm tra mặt hàng ngưng hoạt động.
   const stockTransaction = stockInputs.length > 0
     ? await postInventoryTransaction(tx, {
-        code: await nextStockDocCode(tx, "NM", receivedDate),
+        code: await nextStockDocCode(tx, "NM", receivedDate, first.branchCode),
         transactionType: "NHAP_MUA",
         transactionDate: receivedDate,
         branchCode: first.branchCode,

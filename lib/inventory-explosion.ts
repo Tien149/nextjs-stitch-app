@@ -3,6 +3,7 @@
  * sửa dữ liệu trên server (scripts/rerun-explosions.mjs) dùng lại đúng logic của nút Rã / rã lại,
  * không phải viết lại. Phần tính thuần nằm ở lib/production-explosion.ts.
  */
+import { loadComboDemand } from "@/lib/combo-children";
 import { Prisma } from "@prisma/custom-client";
 import type { TxClient } from "@/lib/prisma";
 import { businessError, cleanText, isPeriodLocked } from "@/lib/phase3";
@@ -243,14 +244,24 @@ export async function executeExplosion(tx: TxClient, input: ExplosionRunInput) {
     rangeEnd,
     ids: input.rowIds ? { transferIds: input.transferIds || [], stocktakeIds: input.stocktakeIds || [] } : undefined,
   });
-  if (pendingRows.length === 0 && sources.length === 0) return { kind: "EMPTY" as const };
+  if (pendingRows.length === 0 && sources.length === 0) return { kind: "EMPTY" as const, comboWarnings: [] as string[] };
 
   // Phụ thu / dịch vụ không rút gì khỏi kho: loại khỏi lần rã này rồi thả hẳn khỏi hàng chờ,
   // nếu không nút Rã sẽ chết vì "không tìm thấy mặt hàng" hoặc xuất bán thẳng làm tồn âm.
   const nonInventoryGroups = await loadNonInventoryRevenueGroups(tx as unknown as CategoryLookupClient);
   const skippedRows = pendingRows.filter((row) => !tracksInventory(row.revenueSource, nonInventoryGroups));
-  const inventoryRows = pendingRows.filter((row) => tracksInventory(row.revenueSource, nonInventoryGroups));
+  const trackedRows = pendingRows.filter((row) => tracksInventory(row.revenueSource, nonInventoryGroups));
+  const recipeVersions = await tx.recipe.findMany({
+    where: { deletedAt: null },
+    include: { lines: { include: { item: true } } },
+  });
+  // Combo có món con thực bán: món con thay cho định lượng combo, cost về combo (khách 31/12/2026).
+  const comboDemand = await loadComboDemand(tx, {
+    rows: trackedRows, recipes: recipeVersions as unknown as ExplosionRecipe[], date: dateTo, branchCode,
+  });
+  const inventoryRows = comboDemand.rows;
   if (inventoryRows.length === 0 && sources.length === 0) {
+    if (skippedRows.length === 0) return { kind: "EMPTY" as const, comboWarnings: comboDemand.warnings };
     await tx.revenueImportRow.updateMany({
       where: { id: { in: skippedRows.map((row) => row.id) } },
       data: { inventoryStatus: "NOT_REQUIRED" },
@@ -258,14 +269,10 @@ export async function executeExplosion(tx: TxClient, input: ExplosionRunInput) {
     return { kind: "ALL_SKIPPED" as const, skippedRows: skippedRows.length };
   }
 
-  const recipeVersions = await tx.recipe.findMany({
-    where: { deletedAt: null },
-    include: { lines: { include: { item: true } } },
-  });
   // Kế hoạch GỘP (chưa trừ tồn, chưa tách bộ phận): chỉ để biết những mã nào có mặt trong lần rã.
   const grossPlan = explodeSalesDemand({
-    demands: inventoryRows.map((row) => ({ productCode: row.productCode || "", quantity: row.productQuantity || 0 })),
-    recipes: recipeVersions as unknown as ExplosionRecipe[],
+    demands: comboDemand.demands,
+    recipes: comboDemand.recipes,
     date: dateTo,
     // Rã theo công thức của đúng cửa hàng này; nơi chưa khai riêng thì ăn bản dùng chung.
     branchCode,
@@ -346,7 +353,7 @@ export async function executeExplosion(tx: TxClient, input: ExplosionRunInput) {
   const recipeItemIdByCode = new Map(recipeItems.map((item) => [item.code.toUpperCase(), item.id]));
 
   const result = await (async () => {
-    const runCode = await nextStockDocCode(tx, "RA", dateTo);
+    const runCode = await nextStockDocCode(tx, "RA", dateTo, branchCode);
     const documents = [];
     const repricedTransfers: Array<{ code: string; repriced: boolean }> = [];
     /** Phần nhu cầu lấy từ tồn thay vì chế biến mới — báo lại cho kế toán thấy vì sao nhập < xuất. */
@@ -459,12 +466,12 @@ export async function executeExplosion(tx: TxClient, input: ExplosionRunInput) {
     // Combo nhập kho / xuất bán ở kho BẾP, từng thành phần trừ ở kho của chính nó (khách chốt
     // 27/09/2026) — xem explodeSalesDemandWithDepartments.
     const departmentPlan = explodeSalesDemandWithDepartments({
-      demands: inventoryRows.map((row) => ({ productCode: row.productCode || "", quantity: row.productQuantity || 0 })),
-      recipes: recipeVersions as unknown as ExplosionRecipe[],
+      demands: comboDemand.demands,
+      recipes: comboDemand.recipes,
       date: dateTo,
       branchCode,
       takeFromStock: salesStock
-        ? (code, department, quantity) => salesStock.take(code, productionWarehouseOf(code, department), quantity)
+        ? (code, department, quantity) => (comboDemand.comboCodes.has(code) ? 0 : salesStock.take(code, productionWarehouseOf(code, department), quantity))
         : undefined,
     }, {
       departmentOf: soldDepartmentOf,
@@ -629,6 +636,8 @@ export async function executeExplosion(tx: TxClient, input: ExplosionRunInput) {
     /** Điều chuyển không định giá lại được vì công nợ nội bộ đã gạch — giữ giá cũ. */
     keptPriceTransfers: result.repricedTransfers.filter((row) => !row.repriced).map((row) => row.code),
     undecidedProducts: [...undecidedProducts],
+    /** Combo rã theo món con: dòng còn giữ lại, phần định lượng combo không trừ, món con thiếu định lượng. */
+    comboWarnings: comboDemand.warnings,
     negativeItems,
     zeroCostItems,
   };

@@ -15,7 +15,7 @@ import {
 } from "@/lib/soft-delete";
 import { scopePayloadByTab } from "@/lib/tab-scope";
 import { conversionRateForUnit, defaultPurchaseUnit, purchaseLineRate, purchaseLineUnit, purchaseUnitOptions, toPurchasePrice, toPurchaseQuantity } from "@/lib/unit-conversion";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { parseVatRate } from "@/lib/inventory-vat";
 import { planApproveLines, type ApproveLineInput } from "@/lib/purchase-approve-lines";
 import { cancelPurchaseReceipt } from "@/lib/purchase-receipt-cancel";
@@ -82,12 +82,13 @@ function assertPriceListBranch(session: DemoSession, branchCode: string | null) 
 }
 
 /** `db`: truyền transaction khi sinh nhiều mã trong một lần (duyệt PR tách nhiều PO) để thấy mã vừa tạo. */
-async function generatedCode(prefix: "PR" | "PO", table: "PurchaseRequest" | "PurchaseOrder", db: Pick<typeof prisma, "$queryRaw"> = prisma) {
-  const head = `${prefix}-${new Date().getFullYear()}-`;
+async function generatedCode(prefix: "PR" | "PO", table: "PurchaseRequest" | "PurchaseOrder", branchCode: string, db: Pick<typeof prisma, "$queryRaw"> = prisma) {
+  const now = new Date();
+  const { head, format } = documentCodeSeries({ prefix, date: now, branchCode, legacyHead: `${prefix}-${now.getFullYear()}-` });
   const rows = table === "PurchaseRequest"
     ? await db.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "PurchaseRequest" WHERE "code" LIKE ${head + "%"}`
     : await db.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "PurchaseOrder" WHERE "code" LIKE ${head + "%"}`;
-  return head + String(nextSeqFromCodes(rows.map((row) => row.code), head)).padStart(4, "0");
+  return format(nextSeqFromCodes(rows.map((row) => row.code), head));
 }
 
 function validLines(value: unknown) {
@@ -606,7 +607,7 @@ export async function POST(request: Request) {
       const warehouseCode = await resolveRequestWarehouse(auth.session, branchCode, body.warehouseCode);
       const supplier = await resolveSupplier(body.supplierCode);
       const lineSupplier = await lineSupplierResolver(lines.map((line) => line.supplierCode));
-      const code = await generatedCode("PR", "PurchaseRequest");
+      const code = await generatedCode("PR", "PurchaseRequest", branchCode);
       if (await findDeletedByUnique("PurchaseRequest", { code })) {
         businessError(duplicatedInTrashMessage(code, "Đề nghị mua hàng"));
       }
@@ -749,7 +750,7 @@ export async function POST(request: Request) {
       const sourceRequest = requestId ? await prisma.purchaseRequest.findUnique({ where: { id: requestId } }) : null;
       const departmentCode = bodyDepartmentCode || sourceRequest?.departmentCode || null;
       // Mã do máy chủ cấp, không nhận từ client (xem chú thích ở CREATE_REQUEST).
-      const code = await generatedCode("PO", "PurchaseOrder");
+      const code = await generatedCode("PO", "PurchaseOrder", branchCode);
       if (await findDeletedByUnique("PurchaseOrder", { code })) {
         businessError(duplicatedInTrashMessage(code, "Đơn mua hàng"));
       }
@@ -1106,7 +1107,7 @@ export async function POST(request: Request) {
       const supplier = cleanText(body.supplierCode)
         ? await resolveSupplier(body.supplierCode)
         : { supplierCode: template.supplierCode, supplierName: template.supplierName };
-      const code = await generatedCode("PR", "PurchaseRequest");
+      const code = await generatedCode("PR", "PurchaseRequest", branchCode);
       const result = await prisma.purchaseRequest.create({
         data: {
           code,
@@ -1431,7 +1432,7 @@ export async function PATCH(request: Request) {
         }
         const created = [];
         for (const group of groups.values()) {
-          const code = await generatedCode("PO", "PurchaseOrder", tx);
+          const code = await generatedCode("PO", "PurchaseOrder", pr.branchCode, tx);
           if (await findDeletedByUnique("PurchaseOrder", { code })) businessError(duplicatedInTrashMessage(code, "Đơn mua hàng"));
           created.push(await tx.purchaseOrder.create({
             data: {
@@ -1662,12 +1663,20 @@ export async function PATCH(request: Request) {
 
       const result = await prisma.$transaction(async (tx) => {
         if (nextLines) {
-          const replaced = reopened
-            ? (await openRequestLines(tx, requestId, await tx.purchaseRequestLine.findMany({ where: { requestId }, select: { id: true } }))).map((line) => line.id)
-            : null;
+          const oldLines = await tx.purchaseRequestLine.findMany({ where: { requestId }, select: { id: true, itemId: true, note: true } });
+          const replacedLines = reopened ? await openRequestLines(tx, requestId, oldLines) : oldLines;
+          const replaced = reopened ? replacedLines.map((line) => line.id) : null;
+          // Dòng không gửi trường ghi chú (trang mở từ bản cũ) thì giữ ghi chú đang có của mặt hàng đó;
+          // chỉ chuỗi trống mới là xoá. Khách 31/12/2026: thu mua sửa PR là mất ghi chú mọi dòng.
+          const sentLines = body.lines as InputLine[];
+          const keptNote = (index: number, itemId: string) => {
+            if (sentLines[index]?.note !== undefined) return null;
+            const found = replacedLines.findIndex((line) => line.itemId === itemId);
+            return found < 0 ? null : replacedLines.splice(found, 1)[0].note;
+          };
           await tx.purchaseRequestLine.deleteMany({ where: replaced ? { id: { in: replaced } } : { requestId } });
           await tx.purchaseRequestLine.createMany({
-            data: nextLines.map((line) => ({
+            data: nextLines.map((line, index) => ({
               requestId,
               itemId: line.itemId,
               quantity: line.quantity,
@@ -1676,7 +1685,7 @@ export async function PATCH(request: Request) {
               conversionRate: line.conversionRate,
               ...lineSupplier(line.supplierCode),
               imageUrl: line.imageUrl || null,
-              note: line.note || null,
+              note: line.note || keptNote(index, line.itemId),
             })),
           });
         }

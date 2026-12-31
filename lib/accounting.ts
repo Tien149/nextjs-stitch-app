@@ -1,3 +1,4 @@
+import { documentCodeSeries } from "@/lib/voucher-code-generator";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { prisma } from "@/lib/prisma";
 import { debtTransferJournal } from "@/lib/debt-transfer";
@@ -256,14 +257,15 @@ async function periodLockedForPosting(date: Date, branchCode: string) {
 }
 
 /**
- * Mã JE kế tiếp = số lớn nhất trong chuỗi "JE-<số>" + 1, tính ngay trong Postgres. Trước đây kéo
+ * Mã JE kế tiếp = số lớn nhất trong chuỗi "JE-YYMM-CH-<số>" (trước 2027: "JE-<số>") + 1, tính ngay trong Postgres. Trước đây kéo
  * TOÀN BỘ mã JE (46 nghìn dòng, 11/2026) về Node cho mỗi bút toán mới. Vẫn tính cả bút toán đã xoá
  * mềm (mã còn dính unique) và bỏ qua mã không theo dạng số (JE-PBCP-…) như nextSeqFromCodes.
  */
-async function nextJournalEntryCode() {
+async function nextJournalEntryCode(entryDate: Date, branchCode: string) {
+  const { head, format } = documentCodeSeries({ prefix: "JE", date: entryDate, branchCode, legacyHead: "JE-", legacyPad: 6 });
   const rows = await prisma.$queryRaw<Array<{ seq: number | bigint | null }>>`
-    SELECT MAX(CAST(SUBSTRING("code" FROM 4) AS BIGINT)) AS seq FROM "JournalEntry" WHERE "code" ~ '^JE-[0-9]+$'`;
-  return `JE-${String(Number(rows[0]?.seq ?? 0) + 1).padStart(6, "0")}`;
+    SELECT MAX(CAST(SUBSTRING("code" FROM ${head.length + 1}::int) AS BIGINT)) AS seq FROM "JournalEntry" WHERE "code" ~ ${`^${head}[0-9]+$`}`;
+  return format(Number(rows[0]?.seq ?? 0) + 1);
 }
 
 export async function postJournalEntry(input: EntryInput) {
@@ -351,7 +353,7 @@ export async function postJournalEntry(input: EntryInput) {
     try {
       await prisma.journalEntry.create({
         data: {
-          code: await nextJournalEntryCode(),
+          code: await nextJournalEntryCode(input.entryDate, input.branchCode),
           entryDate: input.entryDate,
           period,
           branchCode: input.branchCode,

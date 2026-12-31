@@ -6,6 +6,7 @@
  *
  * Chạy: npm run test:inventory-fixes
  */
+import { formatBranchCode3 } from "../lib/voucher-code-generator.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -88,11 +89,11 @@ test("kho & định lượng: các fix của đợt 20/08", async (t) => {
 
   await t.test("mã phiếu kho nối sau max, không rơi vào lỗ hổng do xoá/rollback", async () => {
     await prisma.inventoryTransaction.createMany({ data: [
-      { code: "NK-2099-0001", transactionType: "NHAP_KHAC", transactionDate: new Date("2099-06-01"), branchCode: BRANCH, warehouseCode: WH },
-      { code: "NK-2099-0003", transactionType: "NHAP_KHAC", transactionDate: new Date("2099-06-01"), branchCode: BRANCH, warehouseCode: WH },
+      { code: `NK-9906-${formatBranchCode3(BRANCH)}-00001`, transactionType: "NHAP_KHAC", transactionDate: new Date("2099-06-01"), branchCode: BRANCH, warehouseCode: WH },
+      { code: `NK-9906-${formatBranchCode3(BRANCH)}-00003`, transactionType: "NHAP_KHAC", transactionDate: new Date("2099-06-01"), branchCode: BRANCH, warehouseCode: WH },
     ] });
-    const next = await nextStockDocCode(prisma, "NK", new Date("2099-06-02"));
-    assert.equal(next, "NK-2099-0004", "count+1 cũ sẽ trả 0003 và nổ trùng mã");
+    const next = await nextStockDocCode(prisma, "NK", new Date("2099-06-02"), BRANCH);
+    assert.equal(next, `NK-9906-${formatBranchCode3(BRANCH)}-00004`, "count+1 cũ sẽ trả 0003 và nổ trùng mã");
   });
 
   await t.test("import mặt hàng: đủ trường, nhiều ĐVT, không ghi đè cột không map", async () => {

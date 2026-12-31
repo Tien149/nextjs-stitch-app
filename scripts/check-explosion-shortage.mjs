@@ -3,7 +3,8 @@
  * chỉ ra mặt hàng nào âm kho ở kho nào — thay cho lỗi "Khong the xuat vuot ton kho" không nói
  * được gì. KHÔNG ghi bất cứ thứ gì vào DB.
  *
- *   node --experimental-strip-types --no-warnings --import ./scripts/register-alias.mjs \
+ *   node --experimental-strip-types --no-warnings --import { loadComboDemand } from "../lib/combo-children.ts";
+import ./scripts/register-alias.mjs \
  *     scripts/check-explosion-shortage.mjs ASA 2026-08-01 2026-08-01 ASA_KBAR ASA_KBAR ASA_KBEP ASA_KBAR
  *   (cửa hàng, từ ngày, đến ngày, kho xuất NVL, kho nhập BTP/TP, kho ĐỒ ĂN, kho ĐỒ UỐNG)
  *   Bỏ trống hai tham số cuối bằng "-" để mô phỏng khi không tách kho Bếp/Bar.
@@ -44,9 +45,11 @@ console.log(`Dòng doanh thu chờ rã: ${pendingRows.length}, có theo dõi kho
 if (inventoryRows.length === 0) process.exit(0);
 
 const recipeVersions = await prisma.recipe.findMany({ where: { deletedAt: null }, include: { lines: { include: { item: true } } } });
+const comboDemand = await loadComboDemand(prisma, { rows: inventoryRows, recipes: recipeVersions, date: dateTo, branchCode });
+for (const warning of comboDemand.warnings) console.log(warning);
 const plan = explodeSalesDemand({
-  demands: inventoryRows.map((row) => ({ productCode: row.productCode || "", quantity: row.productQuantity || 0 })),
-  recipes: recipeVersions,
+  demands: comboDemand.demands,
+  recipes: comboDemand.recipes,
   date: dateTo,
   branchCode,
 });

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireNamedMenuAccess, requireNamedMenuAction } from '@/lib/api-auth';
 import { prisma } from '@/lib/prisma';
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 
 export async function GET(request: Request) {
   try {
@@ -37,13 +37,15 @@ export async function POST(request: Request) {
     // COUNT toàn bảng đếm lẫn cả PC và PT của mọi năm nên số thứ tự không thuộc chuỗi nào;
     // "+125" là bù trừ cho dữ liệu cũ. Max + 1 trong đúng chuỗi loại + năm giữ được số đang
     // chạy (mã cũ đã mang sẵn phần bù) mà không bao giờ cấp lại mã đang tồn tại.
-    const documentPrefix = `${prefix}-${year}-`;
+    // Chứng từ nhanh ở Dashboard không gắn cửa hàng nên phần cửa hàng ghi ALL.
+    const legacyHead = `${prefix}-${year}-`;
+    const { head: documentPrefix, format } = documentCodeSeries({ prefix, date: new Date(), legacyHead, legacyPad: 5 });
     const issuedDocumentCodes = await prisma.document.findMany({
       where: { code: { startsWith: documentPrefix }, deletedAt: undefined },
       select: { code: true },
     });
     const seq = nextSeqFromCodes(issuedDocumentCodes.map((row) => row.code), documentPrefix);
-    const code = documentPrefix + String(Math.max(seq, 125)).padStart(5, '0');
+    const code = format(documentPrefix === legacyHead ? Math.max(seq, 125) : seq);
 
     const newDoc = await prisma.document.create({
       data: {

@@ -56,6 +56,9 @@ function fakeTx(debt, { open = [], trashed = null, partners = [] } = {}) {
     masterDataItem: {
       findFirst: async ({ where }) => partners.find((item) => item.code === where.code) || null,
     },
+    // Mã trên phiếu không phải phiếu nhập / PO nào (gạch NM-… xem test-voucher-settle-receipt.mjs).
+    inventoryTransaction: { findFirst: async () => null },
+    purchaseOrder: { findMany: async () => [] },
     // Phiếu một đối tác nên không có dòng phân bổ nào.
     voucherAllocation: { findMany: async () => [] },
   };

@@ -3,7 +3,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { businessError } from "@/lib/phase3";
-import { nextSeqFromCodes } from "@/lib/voucher-code-generator";
+import { documentCodeSeries, nextSeqFromCodes } from "@/lib/voucher-code-generator";
 import { vnDay } from "@/lib/recipe-validity";
 import {
   activePrices,
@@ -31,11 +31,11 @@ export async function loadActivePrices(options: { day: string; branchCode?: stri
   return activePrices(lists as unknown as PriceListLike[], options);
 }
 
-/** BG-YYYYMM-0001 theo tháng bắt đầu hiệu lực; tra cả bản đã xoá để không cấp trùng mã. */
-export async function nextPriceListCode(fromDay: string) {
-  const head = `BG-${fromDay.slice(0, 7).replace("-", "")}-`;
+/** BG-YYMM-CH-00001 (trước 2027: BG-YYYYMM-0001; bảng giá chung ghi ALL) theo tháng bắt đầu hiệu lực; tra cả bản đã xoá để không cấp trùng mã. */
+export async function nextPriceListCode(fromDay: string, branchCode?: string | null) {
+  const { head, format } = documentCodeSeries({ prefix: "BG", date: fromDay, branchCode, legacyHead: `BG-${fromDay.slice(0, 7).replace("-", "")}-` });
   const rows = await prisma.$queryRaw<Array<{ code: string }>>`SELECT "code" FROM "SupplierPriceList" WHERE "code" LIKE ${head + "%"}`;
-  return head + String(nextSeqFromCodes(rows.map((row) => row.code), head)).padStart(4, "0");
+  return format(nextSeqFromCodes(rows.map((row) => row.code), head));
 }
 
 export type PriceListInput = {
@@ -97,7 +97,7 @@ export async function savePriceList(input: PriceListInput, createdBy: string | n
     });
   }
   return prisma.supplierPriceList.create({
-    data: { ...data, code: await nextPriceListCode(input.from), source: input.source || "MANUAL", createdBy, lines: { create: lines } },
+    data: { ...data, code: await nextPriceListCode(input.from, input.branchCode), source: input.source || "MANUAL", createdBy, lines: { create: lines } },
     include: { lines: { select: lineSelect } },
   });
 }
