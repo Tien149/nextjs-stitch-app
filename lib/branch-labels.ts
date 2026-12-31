@@ -16,8 +16,10 @@ export const storeOptions = [
 type BranchAccess = { allowedBranches?: string[] | null } | string[] | null | undefined;
 
 function normalizeAllowedBranches(access: BranchAccess) {
+  // Phiên chưa đọc xong (null) thì chưa giới hạn ô chọn; đã đọc mà danh sách trống = chưa phân cửa
+  // hàng nào, KHÔNG phải tất cả (khách 30/12/2026) — cùng luật với lib/branch-scope.ts ở máy chủ.
   const list = Array.isArray(access) ? access : access?.allowedBranches;
-  return list && list.length > 0 ? list : ["ALL"];
+  return list ?? ["ALL"];
 }
 
 export function hasFullBranchAccess(access: BranchAccess) {

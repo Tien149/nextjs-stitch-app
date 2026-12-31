@@ -1,10 +1,11 @@
+import { branchInScopeOrShared, masterBranchWhere } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/custom-client";
 import { randomBytes, randomUUID } from "crypto";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { apiError, businessError, cleanText, toDate, toNumber } from "@/lib/phase3";
-import { assertBranchAccess, branchFilterForSession } from "@/lib/accounting";
+import { assertBranchAccess, branchFilterForSession, requestedBranch } from "@/lib/accounting";
 import { canPerformMenuAction, type DemoSession } from "@/lib/auth-demo";
 import { writeAuditLog } from "@/lib/audit-log";
 import {
@@ -451,12 +452,12 @@ export async function GET(request: Request) {
       return NextResponse.json({ requests, truncated: requests.length >= 2000 });
     }
     if (view === "price-lists") {
-      return NextResponse.json({ priceLists: await loadPriceLists() });
+      return NextResponse.json({ priceLists: (await loadPriceLists()).filter((list) => branchInScopeOrShared(auth.session, list.branchCode)) });
     }
     // Giá đang hiệu lực của một NCC tại một ngày — form báo giá tự điền đơn giá + thuế suất.
     if (view === "active-prices") {
       const day = cleanText(searchParams.get("day")) || new Date().toISOString().slice(0, 10);
-      const prices = await loadActivePrices({ day, branchCode: cleanText(searchParams.get("branchCode")) || null, supplierCode: cleanText(searchParams.get("supplierCode")) || null });
+      const prices = await loadActivePrices({ day, branchCode: requestedBranch(auth.session, cleanText(searchParams.get("branchCode"))), supplierCode: cleanText(searchParams.get("supplierCode")) || null });
       return NextResponse.json({ prices: [...prices.values()] });
     }
     /**
@@ -517,7 +518,7 @@ export async function GET(request: Request) {
         take: 100,
       }),
       prisma.masterDataItem.findMany({
-        where: { type: "DEPARTMENT", status: "ACTIVE" },
+        where: { type: "DEPARTMENT", status: "ACTIVE", ...masterBranchWhere(auth.session) },
         orderBy: [{ branch: "asc" }, { name: "asc" }],
       }),
       prisma.masterDataItem.findMany({
@@ -525,7 +526,7 @@ export async function GET(request: Request) {
         orderBy: { name: "asc" },
       }),
       prisma.masterDataItem.findMany({
-        where: { type: "WAREHOUSE", status: "ACTIVE" },
+        where: { type: "WAREHOUSE", status: "ACTIVE", ...masterBranchWhere(auth.session) },
         orderBy: [{ branch: "asc" }, { name: "asc" }],
       }),
       // Nhóm tài sản: form nhận hàng phải cho chọn nhóm cho dòng Tài sản/CCDC.

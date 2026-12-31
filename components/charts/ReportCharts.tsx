@@ -7,7 +7,6 @@ import {
   CartesianGrid,
   Cell,
   ComposedChart,
-  LabelList,
   Legend,
   Line,
   LineChart,
@@ -17,7 +16,13 @@ import {
   Tooltip,
   XAxis,
   YAxis,
+  usePlotArea,
+  useXAxisScale,
+  useYAxisScale,
+  DefaultZIndexes,
+  ZIndexLayer,
 } from "recharts";
+import { layoutChartLabels } from "@/lib/chart-label-layout";
 
 /**
  * Bộ chart dùng chung cho các báo cáo so sánh ngân sách/thực tế (feedback chị Bình
@@ -91,6 +96,53 @@ export function MoneyLineChart({ labels, series, height = 280, countMode = false
   );
 }
 
+/** Bề ngang tối thiểu của một mốc để nhãn kiểu "-1,23 tỷ" không chạm nhãn tháng bên cạnh. */
+const TREND_LABEL_WIDTH = 46;
+
+/** Số trên từng điểm của TrendLineChart — xếp theo từng tháng để không đè nhau (khách 30/12/2026). */
+function TrendValueLabels({ rows, series }: { rows: ReturnType<typeof toRows>; series: ChartSeries[] }) {
+  const xScale = useXAxisScale();
+  const yScale = useYAxisScale();
+  const plot = usePlotArea();
+  if (!xScale || !yScale || !plot) return null;
+  // Lề trên của chart (20px) cũng dùng được cho nhãn.
+  const bounds = { top: Math.max(0, plot.y - 18), bottom: plot.y + plot.height };
+  return (
+    // Lớp nhãn nằm trên mọi đường, không thì đường vẽ sau gạch ngang chữ.
+    <ZIndexLayer zIndex={DefaultZIndexes.label}>
+    <g pointerEvents="none">
+      {rows.map((row, rowIndex) => {
+        const x = xScale(row.label);
+        if (x === undefined) return null;
+        const points = series.flatMap((item) => {
+          const value = row[item.name];
+          const y = typeof value === "number" ? yScale(value) : undefined;
+          return y === undefined ? [] : [{ key: item.name, y }];
+        });
+        const placed = layoutChartLabels(points, bounds);
+        return series.map((item, index) => {
+          const y = placed.get(item.name);
+          if (y === undefined) return null;
+          return (
+            <text
+              key={`${rowIndex}-${item.name}`}
+              x={x}
+              y={y}
+              dy="0.35em"
+              textAnchor="middle"
+              // Viền trắng để đường kẻ chạy ngang qua không làm rối chữ.
+              style={{ fontSize: 10, fontWeight: 700, fill: item.color || CHART_COLORS[index % CHART_COLORS.length], stroke: "#fff", strokeWidth: 3, strokeLinejoin: "round", paintOrder: "stroke" }}
+            >
+              {compactVnd(Number(row[item.name]))}
+            </text>
+          );
+        });
+      })}
+    </g>
+    </ZIndexLayer>
+  );
+}
+
 /**
  * Chart đường "dứt khoát" cho báo cáo xu hướng nội bộ (khách chốt 28/09/2026: cột là cột,
  * đường là đường) — nối thẳng giữa các điểm thay vì uốn cong, mỗi điểm in số gọn ngay trên
@@ -99,6 +151,9 @@ export function MoneyLineChart({ labels, series, height = 280, countMode = false
 export function TrendLineChart({ labels, series, height = 340, showValues = true }: { labels: string[]; series: ChartSeries[]; height?: number; showValues?: boolean }) {
   const rows = toRows(labels, series);
   return (
+    // Màn hẹp (điện thoại): giữ mỗi mốc đủ rộng cho một nhãn, kéo ngang thay vì nén cho chữ đè nhau.
+    <div className="overflow-x-auto">
+    <div style={{ minWidth: showValues ? labels.length * TREND_LABEL_WIDTH + 100 : undefined }}>
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={rows} margin={{ top: 20, right: 24, bottom: 0, left: 4 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
@@ -110,21 +165,14 @@ export function TrendLineChart({ labels, series, height = 340, showValues = true
         {series.map((item, index) => {
           const color = item.color || CHART_COLORS[index % CHART_COLORS.length];
           return (
-            <Line key={item.name} type="linear" dataKey={item.name} stroke={color} strokeWidth={2.5} strokeDasharray={item.dashed ? "6 4" : undefined} dot={{ r: 3.5, fill: color }} activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false}>
-              {showValues && (
-                <LabelList
-                  dataKey={item.name}
-                  position="top"
-                  offset={8}
-                  style={{ fontSize: 10, fontWeight: 700, fill: color }}
-                  formatter={(value: unknown) => (value === null || value === undefined ? "" : compactVnd(Number(value)))}
-                />
-              )}
-            </Line>
+            <Line key={item.name} type="linear" dataKey={item.name} stroke={color} strokeWidth={2.5} strokeDasharray={item.dashed ? "6 4" : undefined} dot={{ r: 3.5, fill: color }} activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false} />
           );
         })}
+        {showValues && <TrendValueLabels rows={rows} series={series} />}
       </LineChart>
     </ResponsiveContainer>
+    </div>
+    </div>
   );
 }
 

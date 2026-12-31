@@ -1,3 +1,4 @@
+import { branchScopeOf } from "@/lib/branch-scope";
 import * as XLSX from "xlsx";
 import { prisma } from "@/lib/prisma";
 import { businessError } from "@/lib/phase3";
@@ -107,9 +108,7 @@ export async function saveLegacyBook(input: {
   return { id: file.id, rowCount: rows.length, sheetCount: sheets.length };
 }
 
-/** Điều kiện cửa hàng: tài khoản đủ quyền thấy mọi file; bị giới hạn thì chỉ file của cửa hàng được gán. */
+/** Điều kiện cửa hàng: "Tất cả cửa hàng" thấy mọi file; còn lại chỉ file của cửa hàng được gán (chưa gán = không file nào). */
 export function legacyBranchScope(allowedBranches: string[] | undefined | null) {
-  const allowed = (allowedBranches || []).map((code) => code.toUpperCase());
-  if (allowed.length === 0 || allowed.includes("ALL")) return null;
-  return allowed;
+  return branchScopeOf({ allowedBranches: allowedBranches || [] });
 }

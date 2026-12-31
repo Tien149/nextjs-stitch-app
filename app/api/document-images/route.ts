@@ -1,3 +1,4 @@
+import { branchInScope } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import { requireMenuAccess } from "@/lib/api-auth";
 import { canPerformMenuAction, type DemoSession } from "@/lib/auth-demo";
@@ -37,9 +38,7 @@ function entityTypeOf(value: unknown) {
 }
 
 function branchVisible(session: DemoSession, codes: Array<string | null | undefined>) {
-  const allowed = (session.allowedBranches || []).map((code) => code.toUpperCase());
-  if (allowed.length === 0 || allowed.includes("ALL")) return true;
-  return codes.some((code) => code && allowed.includes(code.toUpperCase()));
+  return branchInScope(session, ...codes);
 }
 
 /** Người xem phải thấy được phiếu: cửa hàng chuyển HOẶC nhận, và kho (xuất hoặc nhận) nếu bị giới hạn kho. */

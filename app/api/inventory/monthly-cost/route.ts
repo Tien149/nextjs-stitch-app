@@ -1,3 +1,4 @@
+import { hasAllBranches } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import { requireMenuAccess, requireMenuAction, type ApiAuthResult } from "@/lib/api-auth";
 import { isAccountingRole } from "@/lib/auth-demo";
@@ -35,6 +36,8 @@ export async function POST(request: Request) {
   const action = String(body.action || "PREVIEW").toUpperCase();
   const auth = onlyAccounting(action === "APPLY" ? requireMenuAction(request, menuHref, "approve") : requireMenuAccess(request, menuHref));
   if (!auth.ok) return auth.response;
+  // Tính lại giá vốn chạy trên mọi kho của mọi cửa hàng, báo cáo cũng gộp hết.
+  if (!hasAllBranches(auth.session)) return NextResponse.json({ error: "Tính giá vốn tháng chạy cho mọi cửa hàng — cần quyền Tất cả cửa hàng" }, { status: 403 });
   const fromPeriod = typeof body.fromPeriod === "string" && body.fromPeriod ? body.fromPeriod : null;
   const toPeriod = typeof body.toPeriod === "string" && body.toPeriod ? body.toPeriod : null;
   try {

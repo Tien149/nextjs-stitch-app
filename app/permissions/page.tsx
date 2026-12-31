@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import ExportExcelButton from "@/components/ExportExcelButton";
 import { useRouter } from "next/navigation";
-import { branchScopeOptions, displayRoleName } from "@/lib/branch-labels";
+import { branchAccessLabel, branchScopeOptions, displayRoleName } from "@/lib/branch-labels";
 import { reportTabSectionLabel } from "@/lib/report-tab-groups";
 import { ALL_APP_ACTIONS, appMenuItems, type AppAction, type DemoSession, SESSION_KEY, moduleTabs, moduleSubTabs, isSubTabEntry, subTabEntry } from "@/lib/auth-demo";
 import { logout } from "@/lib/session-client";
@@ -37,6 +37,15 @@ type PermissionUser = {
   deactivatedAt?: string | null;
   deactivatedBy?: string | null;
 };
+
+/** Giá trị ô Phạm vi cửa hàng: "ALL", một mã, nhiều mã nối dấu phẩy, hoặc trống = chưa phân (không tự hiểu là tất cả). */
+const branchChoiceOf = (branches: string[]) => (branches.includes("ALL") ? "ALL" : branches.join(","));
+
+/**
+ * Lựa chọn đang lưu nhưng không có sẵn trong ô chọn (nhiều cửa hàng, hoặc cửa hàng đã ngưng / đổi mã): phải thêm
+ * thành một mục riêng, không thì trình duyệt hiện mục đầu tiên là "Tất cả cửa hàng".
+ */
+const isExtraBranchChoice = (choice: string) => Boolean(choice) && !branchScopeOptions.some((option) => option.code === choice);
 
 type UserStatusFilter = "ACTIVE" | "INACTIVE" | "ALL";
 
@@ -77,7 +86,7 @@ export default function PermissionsPage() {
     phone: "",
     position: "",
     roleId: "",
-    branchCode: "ALL",
+    branchCode: "",
     departmentCodes: [] as string[],
     warehouseCodes: [] as string[],
   });
@@ -262,7 +271,7 @@ export default function PermissionsPage() {
   // User Modal Handlers
   // Kho gán được cho user: kho của cửa hàng đang chọn (kho chưa khai cửa hàng thì cửa hàng nào cũng dùng).
   const warehousesOfBranch = (branchCode: string) => warehouses.filter((warehouse) =>
-    branchCode === "ALL" || !warehouse.branch || warehouse.branch.toUpperCase() === branchCode.toUpperCase());
+    branchCode === "ALL" || !warehouse.branch || branchCode.toUpperCase().split(",").includes(warehouse.branch.toUpperCase()));
 
   const handleOpenCreateUserModal = () => {
     setEditingUser(null);
@@ -273,7 +282,7 @@ export default function PermissionsPage() {
       phone: "",
       position: "",
       roleId: rolesList[0]?.id || "",
-      branchCode: "ALL",
+      branchCode: "",
       departmentCodes: [],
       warehouseCodes: [],
     });
@@ -294,7 +303,7 @@ export default function PermissionsPage() {
       phone: dbUser.phone || "",
       position: dbUser.position || "",
       roleId: dbUser.roleId || dbUser.role?.id || "",
-      branchCode: branches.includes("ALL") ? "ALL" : branches[0] || "ALL",
+      branchCode: branchChoiceOf(branches),
       departmentCodes: (dbUser.departmentAccesses || []).map((access) => access.departmentCode),
       warehouseCodes: (dbUser.warehouseAccesses || []).map((access) => access.warehouseCode),
     });
@@ -338,9 +347,14 @@ export default function PermissionsPage() {
       return;
     }
 
+    if (!userForm.branchCode) {
+      setUserFormError("Vui lòng chọn phạm vi cửa hàng (muốn xem hết thì chọn Tất cả cửa hàng).");
+      return;
+    }
+
     setSavingUser(true);
     try {
-      const branchCodes = userForm.branchCode === "ALL" ? ["ALL"] : [userForm.branchCode];
+      const branchCodes = userForm.branchCode.split(",");
       const res = await fetch("/api/permissions", {
         method: isEditing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
@@ -609,7 +623,8 @@ export default function PermissionsPage() {
 
   const updateBranchAccess = async (userId: string, val: string) => {
     try {
-      const branchCodes = val === "ALL" ? ["ALL"] : [val];
+      if (!val) return;
+      const branchCodes = val.split(",");
       const res = await fetch("/api/permissions", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -830,10 +845,12 @@ export default function PermissionsPage() {
                         </td>
                         <td className="px-4 py-3">
                           <select
-                            value={branches.includes("ALL") ? "ALL" : branches[0] || "ALL"}
+                            value={branchChoiceOf(branches)}
                             onChange={(e) => updateBranchAccess(dbUser.id, e.target.value)}
                             className="bg-white border border-slate-300 rounded px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
                           >
+                            {branches.length === 0 && <option value="">Chưa phân cửa hàng</option>}
+                            {isExtraBranchChoice(branchChoiceOf(branches)) && <option value={branchChoiceOf(branches)}>{branchAccessLabel(branches)}</option>}
                             {branchScopeOptions.map((option) => (
                               <option key={option.code} value={option.code}>
                                 {option.label}
@@ -1461,6 +1478,8 @@ export default function PermissionsPage() {
                     onChange={(e) => setUserForm({ ...userForm, branchCode: e.target.value })}
                     className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition font-semibold cursor-pointer"
                   >
+                    <option value="" disabled>-- Chọn cửa hàng --</option>
+                    {isExtraBranchChoice(userForm.branchCode) && <option value={userForm.branchCode}>{branchAccessLabel(userForm.branchCode.split(","))}</option>}
                     {branchScopeOptions.map((opt) => (
                       <option key={opt.code} value={opt.code}>
                         {opt.label}
@@ -1510,7 +1529,7 @@ export default function PermissionsPage() {
                   <div className="flex flex-wrap gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 max-h-36 overflow-y-auto">
                     {departments.length === 0 && <span className="text-xs text-slate-400">Chưa có phòng ban trong danh mục.</span>}
                     {departments
-                      .filter((department) => userForm.branchCode === "ALL" || !department.branch || department.branch === "ALL" || department.branch === userForm.branchCode)
+                      .filter((department) => userForm.branchCode === "ALL" || !department.branch || department.branch === "ALL" || userForm.branchCode.split(",").includes(department.branch))
                       .map((department) => {
                         const checked = userForm.departmentCodes.includes(department.code);
                         return (

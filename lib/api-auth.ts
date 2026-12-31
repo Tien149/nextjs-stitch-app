@@ -14,6 +14,7 @@ import {
 import { SESSION_MAX_AGE_REMEMBER } from "@/lib/session-cookie";
 import { verifySessionValue } from "@/lib/session-token";
 import { INACTIVE_ACCOUNT_MESSAGE, isUserDeactivated } from "@/lib/inactive-users";
+import { withLiveScope } from "@/lib/live-user-scope";
 
 export type ApiAuthResult =
   | { ok: true; session: DemoSession }
@@ -88,7 +89,8 @@ export function getRequestSession(request: Request): ApiAuthResult {
     return { ok: false, response: unauthorized(INACTIVE_ACCOUNT_MESSAGE) };
   }
 
-  return { ok: true, session };
+  // Đổi phạm vi cửa hàng / kho ở Phân quyền có hiệu lực ngay, không chờ đăng nhập lại.
+  return { ok: true, session: withLiveScope(session) };
 }
 
 export function requireMenuAccess(request: Request, href: string): ApiAuthResult {

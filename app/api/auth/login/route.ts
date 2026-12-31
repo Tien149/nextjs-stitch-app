@@ -1,3 +1,4 @@
+import { rememberUserScope } from "@/lib/live-user-scope";
 import { NextResponse } from "next/server";
 import { branchAccessLabel } from "@/lib/branch-labels";
 import { hashPassword, needsRehash, verifyPassword } from "@/lib/password-hash";
@@ -104,6 +105,9 @@ export async function POST(request: Request) {
       const allowedDepartments = dbUser.departmentAccesses?.map((d) => d.departmentCode) || [];
       // Phạm vi kho. Không gán = mọi kho của cửa hàng được gán.
       const allowedWarehouses = dbUser.warehouseAccesses?.map((w) => w.warehouseCode) || [];
+
+      // Vừa đọc phạm vi mới nhất: cập nhật luôn bộ nhớ để phiên vừa cấp và các API dùng chung một phạm vi.
+      rememberUserScope(dbUser.id, { allowedBranches, allowedDepartments, allowedWarehouses });
 
       const session = {
         id: dbUser.id,

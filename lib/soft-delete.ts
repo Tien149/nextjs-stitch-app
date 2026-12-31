@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/custom-client";
 import { prisma, prismaRaw, isSoftDeletable } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit-log";
 import { closedPeriodMessage, findClosedPeriod } from "@/lib/phase3";
@@ -26,6 +27,8 @@ export type TrashEntity = {
   periodField?: string;
   /** `where` lọc thêm khi khoá ngoại dùng chung nhiều nguồn (sourceId + sourceType). */
   cascade?: { model: string; foreignKey: string; where?: Record<string, unknown> }[];
+  /** Bản ghi con không có cột cửa hàng: tên quan hệ tới bản ghi cha mang `branchCode`. */
+  branchRelation?: string;
   /**
    * Có thì Thùng rác KHÔNG khôi phục (và không xoá thẳng) loại này — lý do hiện cho người dùng.
    * Dành cho bản ghi mà lúc xoá màn nghiệp vụ đã làm thêm việc (hoàn kho, gỡ công nợ...) nên chỉ
@@ -62,7 +65,7 @@ export const TRASH_ENTITIES: TrashEntity[] = [
   { model: "StocktakeSession", label: "Phiếu kiểm kê", module: "/inventory", codeField: "code", titleField: "note", branchField: "branchCode", dateField: "stocktakeDate" },
   { model: "AssetCatalogItem", label: "Danh mục mã tài sản / CCDC", module: "/assets", codeField: "code", titleField: "name" },
   { model: "AssetStocktakeSession", label: "Phiên kiểm kê tài sản", module: "/assets", codeField: "code", titleField: "note", branchField: "branchCode", dateField: "stocktakeDate" },
-  { model: "Recipe", label: "Định mức (BOM)", module: "/inventory", codeField: "code", titleField: "productName" },
+  { model: "Recipe", label: "Định mức (BOM)", module: "/inventory", codeField: "code", titleField: "productName", branchField: "branchCode" },
 
   { model: "PurchaseRequestTemplate", label: "Mẫu yêu cầu mua hàng", module: "/procurement", codeField: "code", titleField: "name", branchField: "branchCode" },
   {
@@ -70,7 +73,7 @@ export const TRASH_ENTITIES: TrashEntity[] = [
     cascade: [{ model: "SupplierQuote", foreignKey: "requestId" }],
   },
   { model: "PurchaseOrder", label: "Đơn mua hàng", module: "/procurement", codeField: "code", titleField: "supplierName", branchField: "branchCode" },
-  { model: "SupplierQuote", label: "Báo giá nhà cung cấp", module: "/procurement", codeField: "supplierCode", titleField: "supplierName" },
+  { model: "SupplierQuote", branchRelation: "request", label: "Báo giá nhà cung cấp", module: "/procurement", codeField: "supplierCode", titleField: "supplierName" },
   { model: "SupplierPriceList", label: "Bảng giá NCC", module: "/procurement", codeField: "code", titleField: "supplierName", branchField: "branchCode" },
 
   {
@@ -86,8 +89,8 @@ export const TRASH_ENTITIES: TrashEntity[] = [
       { model: "JournalEntry", foreignKey: "sourceId", where: { sourceType: "ASSET_ACQUISITION" } },
     ],
   },
-  { model: "AssetMaintenance", label: "Lịch bảo trì", module: "/assets", titleField: "maintenanceType" },
-  { model: "AssetDamageReport", label: "Báo hỏng tài sản", module: "/assets", codeField: "code", titleField: "description" },
+  { model: "AssetMaintenance", branchRelation: "asset", label: "Lịch bảo trì", module: "/assets", titleField: "maintenanceType" },
+  { model: "AssetDamageReport", branchRelation: "asset", label: "Báo hỏng tài sản", module: "/assets", codeField: "code", titleField: "description" },
 
   { model: "MasterDataItem", label: "Danh mục", module: "/settings", codeField: "code", titleField: "name", branchField: "branch" },
   { model: "AccountingAccount", label: "Tài khoản kế toán", module: "/accounting", codeField: "code", titleField: "name" },
@@ -102,9 +105,9 @@ export const TRASH_ENTITIES: TrashEntity[] = [
       { model: "WorkAttachment", foreignKey: "workItemId" },
     ],
   },
-  { model: "WorkChecklistItem", label: "Mục checklist", module: "/work-management", titleField: "title" },
-  { model: "WorkComment", label: "Bình luận công việc", module: "/work-management", titleField: "content" },
-  { model: "WorkAttachment", label: "Tệp đính kèm", module: "/work-management", titleField: "fileName" },
+  { model: "WorkChecklistItem", branchRelation: "workItem", label: "Mục checklist", module: "/work-management", titleField: "title" },
+  { model: "WorkComment", branchRelation: "workItem", label: "Bình luận công việc", module: "/work-management", titleField: "content" },
+  { model: "WorkAttachment", branchRelation: "workItem", label: "Tệp đính kèm", module: "/work-management", titleField: "fileName" },
 
   { model: "User", label: "Người dùng", module: "/permissions", codeField: "email", titleField: "name" },
   { model: "Role", label: "Vai trò", module: "/permissions", codeField: "name", titleField: "name" },
@@ -118,7 +121,7 @@ export const TRASH_ENTITIES: TrashEntity[] = [
   },
   { model: "RevenueImportRow", label: "Dòng doanh thu", module: "/imports", codeField: "externalRef", titleField: "revenueSource", branchField: "branchCode", dateField: "saleDate" },
   { model: "PayrollImportRow", label: "Dòng lương", module: "/imports", codeField: "employeeCode", titleField: "employeeName", branchField: "branchCode", periodField: "period" },
-  { model: "ReconciliationMatch", label: "Cặp đối soát", module: "/reconciliations", codeField: "targetCode", titleField: "note" },
+  { model: "ReconciliationMatch", branchRelation: "bankTransaction", label: "Cặp đối soát", module: "/reconciliations", codeField: "targetCode", titleField: "note" },
 ];
 
 const ENTITY_BY_MODEL = new Map(TRASH_ENTITIES.map((entity) => [entity.model, entity]));
@@ -306,9 +309,32 @@ export type TrashRow = {
  * Liệt kê bản ghi trong thùng rác. Trả về dạng chuẩn hoá để một màn hình
  * duy nhất hiển thị được mọi loại thực thể.
  */
+/** Lọc theo cửa hàng được phân; null = tất cả. Bản ghi dùng chung (cửa hàng trống / ALL) vẫn hiện. */
+function trashBranchWhere(entity: TrashEntity, scope: string[] | null | undefined): Record<string, unknown> {
+  if (!scope) return {};
+  if (entity.branchField) {
+    const own = { [entity.branchField]: { in: [...scope, "ALL"] } };
+    // Prisma báo lỗi nếu so `null` với cột bắt buộc nên chỉ thêm điều kiện trống cho cột cho phép trống.
+    const field = Prisma.dmmf.datamodel.models.find((model) => model.name === entity.model)?.fields.find((item) => item.name === entity.branchField);
+    return field && !field.isRequired ? { OR: [own, { [entity.branchField]: null }] } : own;
+  }
+  if (entity.branchRelation) return { [entity.branchRelation]: { branchCode: { in: scope } } };
+  return {};
+}
+
+/** Một bản ghi có nằm trong cửa hàng được phân để xoá / khôi phục từ Thùng rác không. */
+export async function trashRecordInScope(model: string, id: string, scope: string[] | null) {
+  const entity = trashEntity(model);
+  if (!scope || !entity) return true;
+  // Sửa bản ghi dùng chung là đụng mọi cửa hàng nên chỉ nhận đúng cửa hàng của mình.
+  const where = entity.branchField ? { [entity.branchField]: { in: scope } } : trashBranchWhere(entity, scope);
+  return Boolean(await rawDelegate(model).findFirst({ where: { id, ...where } }));
+}
+
 export async function listTrash(options: {
   models?: string[];
-  branchCodes?: string[];
+  /** Cửa hàng được phân (lib/branch-scope branchScopeOf); null = tất cả. */
+  branchScope: string[] | null;
   keyword?: string;
   limitPerModel?: number;
   /** Khoảng thời điểm xoá (khách yêu cầu 03/10/2026). */
@@ -324,7 +350,7 @@ export async function listTrash(options: {
   const chunks = await Promise.all(
     targets.map(async (entity) => {
       const rows = await rawDelegate(entity.model).findMany({
-        where: { deletedAt: { not: null, ...(options.deletedAt || {}) } },
+        where: { deletedAt: { not: null, ...(options.deletedAt || {}) }, ...trashBranchWhere(entity, options.branchScope) },
         orderBy: { deletedAt: "desc" },
         take: limit,
       });
@@ -347,10 +373,6 @@ export async function listTrash(options: {
   );
 
   let result = chunks.flat();
-
-  if (options.branchCodes?.length && !options.branchCodes.includes("ALL")) {
-    result = result.filter((row) => !row.branchCode || options.branchCodes!.includes(row.branchCode));
-  }
 
   const keyword = options.keyword?.trim().toLowerCase();
   if (keyword) {
@@ -394,7 +416,7 @@ export function duplicatedInTrashMessage(code: string, label = "Bản ghi") {
 }
 
 /** Đếm số bản ghi trong thùng rác theo từng loại, phục vụ badge trên UI. */
-export async function countTrash(models?: string[]) {
+export async function countTrash(models: string[] | undefined, branchScope: string[] | null) {
   const targets = models?.length
     ? TRASH_ENTITIES.filter((entity) => models.includes(entity.model))
     : TRASH_ENTITIES;
@@ -404,7 +426,7 @@ export async function countTrash(models?: string[]) {
       model: entity.model,
       label: entity.label,
       module: entity.module,
-      count: (await rawDelegate(entity.model).count({ where: { deletedAt: { not: null } } })) as number,
+      count: (await rawDelegate(entity.model).count({ where: { deletedAt: { not: null }, ...trashBranchWhere(entity, branchScope) } })) as number,
     })),
   );
 

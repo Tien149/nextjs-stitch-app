@@ -1,3 +1,5 @@
+import { normalizeBranchCodes } from "@/lib/branch-scope";
+import { refreshUserScope } from "@/lib/live-user-scope";
 import { NextResponse } from "next/server";
 import { requireMenuAccess, requireMenuAction } from "@/lib/api-auth";
 import { hashPassword, withoutPassword } from "@/lib/password-hash";
@@ -16,6 +18,8 @@ function normalizeDepartmentCodes(value: unknown) {
     .map((code) => code.trim().toUpperCase())
     .filter(Boolean))];
 }
+
+const MISSING_BRANCH_MESSAGE = "Chọn cửa hàng cho người dùng (hoặc chọn rõ \"Tất cả cửa hàng\")";
 
 async function replaceWarehouseAccess(userId: string, warehouseCodes: string[]) {
   await prisma.$transaction([
@@ -128,7 +132,9 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Email / Tên đăng nhập này đã tồn tại trong hệ thống" }, { status: 400 });
       }
 
-      const branches = Array.isArray(branchCodes) && branchCodes.length > 0 ? branchCodes : ["ALL"];
+      // Không tự hiểu "bỏ trống" là tất cả: muốn xem hết phải chọn đúng mục Tất cả cửa hàng.
+      const branches = normalizeBranchCodes(branchCodes);
+      if (branches.length === 0) return NextResponse.json({ error: MISSING_BRANCH_MESSAGE }, { status: 400 });
       // Phạm vi phòng ban (kiểm kê theo bộ phận): trống = mọi phòng ban.
       const departments = normalizeDepartmentCodes(body.departmentCodes);
       // Phạm vi kho: trống = mọi kho của cửa hàng được gán. Mã kho chuẩn hoá giống mã phòng ban.
@@ -260,7 +266,7 @@ export async function PATCH(request: Request) {
 
     const body = await request.json();
     const userId = body.userId;
-    const branchCodes = body.branchCodes;
+    const branchCodes = Array.isArray(body.branchCodes) ? normalizeBranchCodes(body.branchCodes) : undefined;
     const roleId = body.roleId;
 
     if (body.action === "UPDATE_ROLE_MENU" || (roleId && Array.isArray(body.menuAccess))) {
@@ -273,6 +279,9 @@ export async function PATCH(request: Request) {
 
     if (!userId) {
       return NextResponse.json({ error: "Thiếu userId hoặc thông tin cần cập nhật" }, { status: 400 });
+    }
+    if (branchCodes && branchCodes.length === 0) {
+      return NextResponse.json({ error: MISSING_BRANCH_MESSAGE }, { status: 400 });
     }
 
     if (body.action === "SET_USER_ACTIVE") {
@@ -368,6 +377,7 @@ export async function PATCH(request: Request) {
       if (Array.isArray(body.warehouseCodes)) {
         await replaceWarehouseAccess(userId, normalizeDepartmentCodes(body.warehouseCodes));
       }
+      await refreshUserScope(userId);
 
       return NextResponse.json({ ok: true });
     }
@@ -393,6 +403,7 @@ export async function PATCH(request: Request) {
     if (Array.isArray(body.warehouseCodes)) {
       await replaceWarehouseAccess(userId, normalizeDepartmentCodes(body.warehouseCodes));
     }
+    await refreshUserScope(userId);
 
     return NextResponse.json({ ok: true });
   } catch (error) {

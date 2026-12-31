@@ -110,7 +110,7 @@ export async function GET(request: Request) {
       const periodLabel = cleanText(params.get("periodLabel"));
       const fileId = cleanText(params.get("fileId"));
       const conditions: Prisma.Sql[] = terms.map((term) => Prisma.sql`r."searchText" LIKE ${`%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`}`);
-      if (allowed) conditions.push(Prisma.sql`f."branchCode" IN (${Prisma.join(allowed)})`);
+      if (allowed) conditions.push(allowed.length > 0 ? Prisma.sql`f."branchCode" IN (${Prisma.join(allowed)})` : Prisma.sql`FALSE`);
       if (branchCode && branchCode !== "*") conditions.push(Prisma.sql`f."branchCode" = ${branchCode}`);
       if (periodLabel) conditions.push(Prisma.sql`f."periodLabel" = ${periodLabel}`);
       if (fileId) conditions.push(Prisma.sql`f."id" = ${fileId}`);

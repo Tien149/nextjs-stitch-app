@@ -1535,6 +1535,7 @@ export async function POST(request: Request) {
       const period = normalizePeriod(body.period);
       if (!period) businessError("Kỳ kế toán phải có dạng YYYY-MM");
       const branchCode = requestedBranch(auth.session, cleanText(body.branchCode) || "ALL");
+      assertBranchAccess(auth.session, branchCode);
       const preview = body.preview === true;
       // Một công thức cho cả kỳ: phí từng ngày × ví = doanh thu − tiền về, chia cho các phiếu QTVI
       // của ngày đó (lib/wallet-fee-recalc.ts) — cùng hàm Đồng bộ ghi sổ tự chạy.
@@ -1579,6 +1580,7 @@ export async function POST(request: Request) {
       if (!isAdmin(auth.session.role)) return NextResponse.json({ error: "Chỉ Admin được khóa hoặc mở lại kỳ" }, { status: 403 });
       const period = normalizePeriod(body.period);
       const branchCode = requestedBranch(auth.session, cleanText(body.branchCode) || "ALL");
+      assertBranchAccess(auth.session, branchCode);
       if (!period) businessError("Kỳ kế toán phải có dạng YYYY-MM");
       if (action === "CLOSE_PERIOD") {
         const checklist = await closingChecklist(period, branchCode);

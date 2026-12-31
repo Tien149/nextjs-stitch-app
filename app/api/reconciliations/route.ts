@@ -655,7 +655,7 @@ export async function GET(request: Request) {
         orderBy: { voucherDate: "desc" },
         take: 500,
       }),
-      prisma.reconciliationMatch.findMany({ orderBy: { createdAt: "desc" }, take: 100 }),
+      prisma.reconciliationMatch.findMany({ where: "branchCode" in branchFilter ? { bankTransaction: branchFilter } : {}, orderBy: { createdAt: "desc" }, take: 100 }),
       prisma.masterDataItem.findMany({
         where: { type: "MONEY_SOURCE" },
         select: { code: true, name: true, group: true },

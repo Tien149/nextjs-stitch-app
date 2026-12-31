@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { debtTransferJournal } from "@/lib/debt-transfer";
 import { addPeriod, businessError, isPeriodLocked, periodFromDate } from "@/lib/phase3";
 import type { DemoSession } from "@/lib/auth-demo";
+import { branchScopeOf, NO_BRANCH } from "@/lib/branch-scope";
 import { advanceReceivableCounterpartJournal, cashAccountFor, payableDebtDebitLine, pnlItemGroupLookup, voucherJournalLines } from "@/lib/voucher-accounting";
 import { normalizeCategoryGroup } from "@/lib/voucher-rules";
 import { moneySourceAccountCode } from "@/lib/money-sources";
@@ -93,54 +94,41 @@ export function periodBounds(period: string) {
   return { start: new Date(`${period}-01T00:00:00`), end: new Date(`${addPeriod(period, 1)}-01T00:00:00`) };
 }
 
+/** Cửa hàng được gán; tài khoản có "Tất cả cửa hàng" trả ["ALL"]. */
 export function getAllowedBranches(session: DemoSession) {
-  if (session.allowedBranches?.includes("ALL")) {
-    return ["ALL", "TEMP_BYPASS"];
-  }
-  return session.allowedBranches || [];
-}
-
-export function canUseAllBranches(session: DemoSession) {
-  if (session.allowedBranches?.includes("ALL")) return true;
-  return (session.allowedBranches || []).length > 1;
+  return branchScopeOf(session) ?? ["ALL"];
 }
 
 export function requestedBranch(session: DemoSession, value: string) {
   const requested = (value || "ALL").trim().toUpperCase();
-  if (session.allowedBranches?.includes("ALL")) {
-    return requested;
-  }
-  const allowed = session.allowedBranches || [];
-  if (requested === "ALL") {
-    // Không trả "ALL" cho tài khoản bị giới hạn: các API hiểu "ALL" là bỏ lọc chi nhánh,
-    // nên người được gán 2 cửa hàng sẽ nhìn thấy luôn cửa hàng thứ ba chưa được gán.
-    return allowed[0] || "ALL";
-  }
-  return allowed.includes(requested) ? requested : (allowed[0] || "ALL");
+  const scope = branchScopeOf(session);
+  if (!scope) return requested;
+  // Không trả "ALL" cho tài khoản bị giới hạn: các API hiểu "ALL" là bỏ lọc chi nhánh,
+  // nên người được gán 2 cửa hàng sẽ nhìn thấy luôn cửa hàng thứ ba chưa được gán.
+  // Chưa gán cửa hàng nào thì trả mã không khớp cửa hàng nào (ra danh sách trống).
+  return scope.includes(requested) ? requested : (scope[0] || NO_BRANCH);
 }
 
 export function assertBranchAccess(session: DemoSession, payloadBranch: string) {
   const requested = (payloadBranch || "").trim().toUpperCase();
-  if (session.allowedBranches?.includes("ALL")) return;
-  const allowedBranches = session.allowedBranches || [];
-  if (!requested || requested === "ALL") return;
-  if (!allowedBranches.includes(requested)) {
+  const scope = branchScopeOf(session);
+  if (!scope) return;
+  if (scope.length === 0) businessError("Tài khoản chưa được phân cửa hàng nào. Nhờ quản trị viên chọn cửa hàng ở màn Phân quyền.");
+  // Bỏ trống: để từng màn tự báo "thiếu cửa hàng".
+  if (!requested) return;
+  if (!scope.includes(requested)) {
     // Ném BUSINESS để người dùng nhận đúng câu giải thích. Ném Error thường thì apiError coi là
     // lỗi hệ thống và trả "Internal Server Error" 500 — người bị chặn không hiểu vì sao.
-    businessError(`Bạn không có quyền thao tác ngoài cửa hàng được phân công (${allowedBranches.join(", ")}).`);
+    businessError(`Bạn không có quyền thao tác ngoài cửa hàng được phân công (${scope.join(", ")}).`);
   }
 }
 
 export function branchFilterForSession(session: DemoSession, value?: string) {
   const requested = (value || "ALL").trim().toUpperCase();
-  if (session.allowedBranches?.includes("ALL")) {
-    return requested === "ALL" ? {} : { branchCode: requested };
-  }
-  const allowed = session.allowedBranches || [];
-  if (requested === "ALL") {
-    return allowed.length > 1 ? { branchCode: { in: allowed } } : { branchCode: allowed[0] || "ALL" };
-  }
-  return allowed.includes(requested) ? { branchCode: requested } : { branchCode: allowed[0] || "ALL" };
+  const scope = branchScopeOf(session);
+  if (!scope) return requested === "ALL" ? {} : { branchCode: requested };
+  if (requested === "ALL" && scope.length > 1) return { branchCode: { in: scope } };
+  return { branchCode: requestedBranch(session, requested) };
 }
 
 

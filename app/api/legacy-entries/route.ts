@@ -78,7 +78,7 @@ export async function GET(request: Request) {
 
     const terms = searchTerms(cleanText(params.get("q")));
     const conditions: Prisma.Sql[] = [Prisma.sql`TRUE`, ...terms.map((term) => Prisma.sql`"searchText" LIKE ${`%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`}`)];
-    if (allowed) conditions.push(Prisma.sql`"branchCode" IN (${Prisma.join(allowed)})`);
+    if (allowed) conditions.push(allowed.length > 0 ? Prisma.sql`"branchCode" IN (${Prisma.join(allowed)})` : Prisma.sql`FALSE`);
     const branchCode = cleanText(params.get("branchCode")).toUpperCase();
     if (branchCode && branchCode !== "ALL") conditions.push(Prisma.sql`"branchCode" = ${branchCode}`);
     const entryType = cleanText(params.get("entryType"));

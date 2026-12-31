@@ -1,4 +1,6 @@
 import { controlFields } from "@/lib/department-control";
+import type { DemoSession } from "@/lib/auth-demo";
+import { branchInScopeOrShared, hasAllBranches, masterBranchWhere } from "@/lib/branch-scope";
 import { NextResponse } from "next/server";
 import { getRequestSession, requireMenuAction } from "@/lib/api-auth";
 import { assertBranchAccess, getAllowedBranches } from "@/lib/accounting";
@@ -402,6 +404,13 @@ function isUniqueConstraintError(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
 }
 
+/** Danh mục gắn với một cửa hàng; cửa hàng trống / ALL = dùng chung. */
+const BRANCH_OWNED_TYPES = ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"];
+
+function assertMasterBranch(session: DemoSession, branch: string | null) {
+  if (!branchInScopeOrShared(session, branch)) assertBranchAccess(session, branch || "");
+}
+
 export async function GET(request: Request) {
   try {
     const auth = getRequestSession(request);
@@ -416,9 +425,8 @@ export async function GET(request: Request) {
     const search = searchParams.get("search")?.trim();
     const requestedMoneySourceBranch = cleanText(searchParams.get("branchCode")).toUpperCase();
     await ensureSeedDataForType(type);
-    const allowedBranches = getAllowedBranches(auth.session);
-    const sessionBranches = (auth.session.allowedBranches || []).map((branch) => branch.trim().toUpperCase()).filter(Boolean);
-    const canAccessAllBranches = sessionBranches.includes("ALL");
+    const sessionBranches = getAllowedBranches(auth.session);
+    const canAccessAllBranches = hasAllBranches(auth.session);
 
     if (
       type === "MONEY_SOURCE"
@@ -451,9 +459,16 @@ export async function GET(request: Request) {
       }
     } else if (type === "BRANCH" && !canAccessAllBranches) {
       branchScopeFilters.push({ code: { in: sessionBranches } });
-    } else if (type && ["WAREHOUSE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"].includes(type) && allowedBranches.length === 1) {
+    } else if (type && ["WAREHOUSE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"].includes(type)) {
+      if (!canAccessAllBranches) branchScopeFilters.push(masterBranchWhere(auth.session));
+    } else if (!type && !canAccessAllBranches) {
+      // Tải mọi loại một lượt (Cài đặt, Tiền cọc, Số dư đầu kỳ): cùng luật với từng loại ở trên.
       branchScopeFilters.push({
-        OR: [{ branch: allowedBranches[0] }, { branch: "ALL" }, { branch: null }],
+        OR: [
+          { type: { notIn: ["BRANCH", ...BRANCH_OWNED_TYPES] } },
+          { type: "BRANCH", code: { in: sessionBranches } },
+          { type: { in: BRANCH_OWNED_TYPES }, ...masterBranchWhere(auth.session) },
+        ],
       });
     }
 
@@ -699,8 +714,8 @@ export async function POST(request: Request) {
       await validateMasterData(type, partnerType || group, branch, partnerGroup);
       await validateDepartmentPayrollItem(type, subGroup);
       await validateSalesTable(type, subGroup, branch);
-      if (branch && ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"].includes(type)) {
-        assertBranchAccess(auth.session, branch);
+      if (branch && BRANCH_OWNED_TYPES.includes(type)) {
+        assertMasterBranch(auth.session, branch);
       }
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : "Dữ liệu không hợp lệ" }, { status: 400 });
@@ -813,8 +828,9 @@ export async function PATCH(request: Request) {
       await validateMasterData(current.type, partnerType || group, branch, partnerGroup);
       await validateDepartmentPayrollItem(current.type, body.subGroup !== undefined ? subGroup : null);
       await validateSalesTable(current.type, subGroup, branch);
-      if (branch && ["WAREHOUSE", "MONEY_SOURCE", "DEPARTMENT", "SALES_AREA", "SALES_TABLE"].includes(current.type)) {
-        assertBranchAccess(auth.session, branch);
+      if (BRANCH_OWNED_TYPES.includes(current.type)) {
+        assertMasterBranch(auth.session, current.branch);
+        assertMasterBranch(auth.session, branch);
       }
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : "Dữ liệu không hợp lệ" }, { status: 400 });
@@ -1008,6 +1024,10 @@ export async function DELETE(request: Request) {
     const current = await prisma.masterDataItem.findUnique({ where: { id } });
     if (!current) {
       return NextResponse.json({ error: "Không tìm thấy danh mục" }, { status: 404 });
+    }
+
+    if (BRANCH_OWNED_TYPES.includes(current.type) && !branchInScopeOrShared(auth.session, current.branch)) {
+      return NextResponse.json({ error: "Danh mục này thuộc cửa hàng ngoài phạm vi được phân công" }, { status: 403 });
     }
 
     const blocked = await describeDependents(current, "xoá");

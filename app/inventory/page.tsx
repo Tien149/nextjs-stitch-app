@@ -8,7 +8,8 @@ import { useFilterDraft } from "@/lib/use-applied-filters";
 import { FilterApplyButton } from "@/components/FilterApplyButton";
 import { DateInput, DateTimeInput, DateWithTimeInput, MonthInput } from "@/components/DateInput";
 import { ModuleFrame, ModuleTabs } from "@/components/ModuleFrame";
-import { storeLabel, visibleStoreOptions } from "@/lib/branch-labels";
+import type { DemoSession } from "@/lib/auth-demo";
+import { hasFullBranchAccess, storeLabel, visibleStoreOptions } from "@/lib/branch-labels";
 import { exportRowsToExcel } from "@/lib/export-table-excel";
 import { isTransferDestination } from "@/lib/warehouse-scope";
 import { movementTypeLabel } from "@/lib/inventory-movement-labels";
@@ -99,6 +100,8 @@ type PendingSales = {
     items: Array<{ itemCode: string; itemName: string; unit: string; quantity: number }>;
   }>;
 };
+/** Cửa hàng mặc định của form định lượng: tài khoản giới hạn khai cho cửa hàng mình, quyền ALL mặc định bản dùng chung. */
+const ownRecipeBranches = (user: DemoSession | null) => (hasFullBranchAccess(user) ? [] : visibleStoreOptions(user).map((option) => option.code));
 type Warehouse = { id: string; code: string; name: string; branch: string | null; group?: string | null };
 type Partner = { code: string; name: string; group: string | null; status: string };
 type MovementByType = Record<string, { inbound: number; outbound: number; inboundValue?: number; outboundValue?: number }>;
@@ -463,14 +466,17 @@ export default function InventoryPage() {
   const [revenueGroupFilter, setRevenueGroupFilter] = useState("ALL");
   /** ALL / MISSING (chưa có nhóm) / khoá nhóm hàng hóa (goodsGroupKey) — khách lọc khi giải trình kiểm kê. */
   const [goodsGroupFilter, setGoodsGroupFilter] = useState("ALL");
+  /** ALL / MISSING (chưa gán) / mã Phân nhóm (INVENTORY_ITEM_GROUP). */
+  const [itemCategoryFilter, setItemCategoryFilter] = useState("ALL");
   /** ALL / ACTIVE / INACTIVE — mã bị ngưng vẫn phải nhìn thấy được để bật lại hàng loạt. */
   const [itemStatusFilter, setItemStatusFilter] = useState("ALL");
   // Các thanh lọc danh sách của tab Mặt hàng / Định lượng / Giá thành: chỉ chạy khi bấm Lọc (khách 28/10/2026).
   const itemListFilter = useFilterDraft(
-    { search: itemSearch, type: itemTypeFilter, goodsGroup: goodsGroupFilter, revenueGroup: revenueGroupFilter, status: itemStatusFilter },
+    { search: itemSearch, type: itemTypeFilter, category: itemCategoryFilter, goodsGroup: goodsGroupFilter, revenueGroup: revenueGroupFilter, status: itemStatusFilter },
     (draft) => {
       setItemSearch(draft.search);
       setItemTypeFilter(draft.type);
+      setItemCategoryFilter(draft.category);
       setGoodsGroupFilter(draft.goodsGroup);
       setRevenueGroupFilter(draft.revenueGroup);
       setItemStatusFilter(draft.status);
@@ -619,6 +625,15 @@ export default function InventoryPage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [user]);
+
+  // Tài khoản giới hạn không khai được bản dùng chung: chọn sẵn cửa hàng của mình. Chạy lại khi dữ liệu
+  // về vì danh sách cửa hàng có thể tới sau phiên đăng nhập.
+  useEffect(() => {
+    const own = ownRecipeBranches(user);
+    if (own.length === 0) return;
+    const timer = window.setTimeout(() => setRecipeBranchCodes((current) => (current.length > 0 ? current : own)), 0);
+    return () => window.clearTimeout(timer);
+  }, [user, data]);
 
   /** Tab nhỏ trong màn Danh sách mặt hàng: danh mục hay ĐVT quy đổi (khách 23/11/2026). */
   const [itemsView, setItemsView] = useState<"list" | "units">("list");
@@ -1216,9 +1231,20 @@ export default function InventoryPage() {
     }
     return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, "vi"));
   })();
+  /**
+   * Phân nhóm chọn được cho một loại mặt hàng (cùng luật resolveItemCategory ở API). Mã đang gán mà
+   * nằm ngoài danh sách (đã ngưng, khác loại) vẫn giữ lại để ô chọn không tự nhảy về trống.
+   */
+  const itemCategoryOptions = (itemType: string, currentCode?: string | null) => {
+    const options = data.itemGroups.filter((group) => !group.group || group.group === "OTHER" || group.group === itemType);
+    if (!currentCode || options.some((group) => group.code === currentCode)) return options;
+    return [...options, data.itemGroups.find((group) => group.code === currentCode) || { code: currentCode, name: currentCode, subGroup: null }];
+  };
   const itemStatusOf = (item: Item) => (item.status || "ACTIVE").toUpperCase();
   const filteredItems = data.items.filter((item) => {
     if (itemTypeFilter !== "ALL" && item.itemType !== itemTypeFilter) return false;
+    if (itemCategoryFilter === "MISSING" && item.category) return false;
+    if (!["ALL", "MISSING"].includes(itemCategoryFilter) && item.category !== itemCategoryFilter) return false;
     if (goodsGroupFilter === "MISSING" && normalizeGoodsGroup(item.goodsGroup)) return false;
     if (!["ALL", "MISSING"].includes(goodsGroupFilter) && goodsGroupKey(item.goodsGroup) !== goodsGroupFilter) return false;
     if (itemStatusFilter !== "ALL" && itemStatusOf(item) !== itemStatusFilter) return false;
@@ -1234,7 +1260,7 @@ export default function InventoryPage() {
   const missingRevenueGroupCount = data.items.filter((item) => (item.itemType === "FINISHED" || item.itemType === "GOODS") && !item.revenueGroup).length;
   // Dữ liệu cũ gán nhầm LOẠI THU (thu tiền thừa, thu đặt cọc...) vào ô nhóm doanh thu: giữ
   // nguyên để không mất dữ liệu, nhưng phải đập vào mắt để người dùng gán lại cho đúng.
-  const itemRows = useRowLimit(100, JSON.stringify([itemSearch, itemTypeFilter, goodsGroupFilter, revenueGroupFilter, itemStatusFilter]));
+  const itemRows = useRowLimit(100, JSON.stringify([itemSearch, itemTypeFilter, itemCategoryFilter, goodsGroupFilter, revenueGroupFilter, itemStatusFilter]));
   const misassignedRevenueGroupCount = data.items.filter((item) => isMisassignedRevenueGroup(item.revenueGroup)).length;
 
   // Định lượng khai theo cửa hàng: mỗi nơi lưu một bản, nhưng các nơi pha GIỐNG HỆT nhau thì
@@ -2232,7 +2258,8 @@ export default function InventoryPage() {
       // Sao chép ra phiên bản mới thì không mang ngày ngưng của bản cũ theo.
       stoppedFrom: mode === "edit" && recipe.stoppedFrom ? vnDay(recipe.stoppedFrom) : "",
     }));
-    setRecipeBranchCodes(branchCodes);
+    // Sao chép bản dùng chung bằng tài khoản giới hạn cửa hàng: thành bản riêng của cửa hàng mình.
+    setRecipeBranchCodes(mode === "copy" && branchCodes.length === 0 ? ownRecipeBranches(user) : branchCodes);
     setRecipeRows(recipe.lines.length === 0
       ? [{ itemId: "", quantity: "1", unitCode: "", conversionRate: "", wasteRate: "0" }]
       : recipe.lines.map((line) => {
@@ -2258,7 +2285,7 @@ export default function InventoryPage() {
 
   const cancelRecipeEdit = () => {
     setRecipeEditing(null);
-    setRecipeBranchCodes([]);
+    setRecipeBranchCodes(ownRecipeBranches(user));
     setRecipeRows([{ itemId: "", quantity: "1", unitCode: "", conversionRate: "", wasteRate: "0" }]);
     setRecipeForm((form) => ({ ...form, productCode: "", productName: "", sellingPrice: "", unit: "", outputConversionRate: "1", effectiveFrom: today(), stoppedFrom: "" }));
   };
@@ -3012,24 +3039,22 @@ export default function InventoryPage() {
                 </select>
               </Input>
 
-              <Input label="Nhóm hàng hóa (lọc khi giải trình kiểm kê)">
-                <input className="control" list="goods-group-options" value={itemForm.goodsGroup} onChange={(e) => setItemForm({ ...itemForm, goodsGroup: e.target.value })} placeholder="vd: Thịt, Hải sản, Rau củ, Bia..." />
-              </Input>
-              <Input label="Mã hàng thuế (được trùng)">
-                <input className="control" value={itemForm.taxItemCode} onChange={(e) => setItemForm({ ...itemForm, taxItemCode: e.target.value })} placeholder="Mã kê khai / hoá đơn thuế" />
-              </Input>
-
               <Input label="Phân nhóm (đi theo kho tương ứng)">
                 <select className="control" value={itemForm.category} onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}>
                   <option value="">-- Chưa gán phân nhóm --</option>
-                  {data.itemGroups
-                    .filter((group) => !group.group || group.group === "OTHER" || group.group === itemForm.itemType)
-                    .map((group) => (
+                  {itemCategoryOptions(itemForm.itemType, itemForm.category).map((group) => (
                       <option key={group.code} value={group.code}>
                         {group.name}{group.subGroup ? ` (kho ${group.subGroup})` : ""}
                       </option>
                     ))}
                 </select>
+              </Input>
+
+              <Input label="Nhóm hàng hóa (lọc khi giải trình kiểm kê)">
+                <input className="control" list="goods-group-options" value={itemForm.goodsGroup} onChange={(e) => setItemForm({ ...itemForm, goodsGroup: e.target.value })} placeholder="vd: Thịt, Hải sản, Rau củ, Bia..." />
+              </Input>
+              <Input label="Mã hàng thuế (được trùng)">
+                <input className="control" value={itemForm.taxItemCode} onChange={(e) => setItemForm({ ...itemForm, taxItemCode: e.target.value })} placeholder="Mã kê khai / hoá đơn thuế" />
               </Input>
 
               <Input label="Nhóm doanh thu (dùng khi file POS không khai được)">
@@ -3078,14 +3103,23 @@ export default function InventoryPage() {
             <datalist id="goods-group-options">
               {goodsGroupOptions.map((group) => <option key={group.key} value={group.name} />)}
             </datalist>
-            <div className="px-5 pb-4 grid sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_180px_200px_200px_170px_auto] gap-3">
+            <div className="px-5 pb-4 grid sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_150px_170px_180px_180px_150px_auto] gap-3">
               <Input label="Tìm kiếm">
                 <input className="control" placeholder="Gõ mã, tên hoặc mã hàng thuế..." value={itemListFilter.draft.search} onChange={(e) => itemListFilter.update({ search: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") itemListFilter.apply(); }} />
               </Input>
               <Input label="Loại">
-                <select className="control" value={itemListFilter.draft.type} onChange={(e) => itemListFilter.update({ type: e.target.value })}>
+                <select className="control" value={itemListFilter.draft.type} onChange={(e) => itemListFilter.update({ type: e.target.value, category: "ALL" })}>
                   <option value="ALL">Tất cả loại</option>
                   {WAREHOUSE_ITEM_TYPES.map((type) => <option key={type} value={type}>{inventoryItemTypeLabel(type)}</option>)}
+                </select>
+              </Input>
+              <Input label="Phân nhóm">
+                <select className="control" value={itemListFilter.draft.category} onChange={(e) => itemListFilter.update({ category: e.target.value })}>
+                  <option value="ALL">Tất cả phân nhóm</option>
+                  <option value="MISSING">Chưa gán phân nhóm</option>
+                  {(itemListFilter.draft.type === "ALL" ? data.itemGroups : itemCategoryOptions(itemListFilter.draft.type)).map((group) => (
+                    <option key={group.code} value={group.code}>{group.name}</option>
+                  ))}
                 </select>
               </Input>
               <Input label="Nhóm hàng hóa">
@@ -3128,6 +3162,9 @@ export default function InventoryPage() {
                 <> · <span className="text-rose-700 font-bold">{inactiveItemCount} mã đang Ngưng</span> — mã Ngưng bị chặn ở mọi file import BOM / nhập xuất kho.</>
               )}
             </p>
+            <p className="px-5 pb-2 text-[11px] text-slate-500">
+              Xếp theo Loại → Phân nhóm → Nhóm hàng hóa. Loại là danh sách cố định của hệ thống; thêm hoặc đổi tên Phân nhóm ở Cài đặt &gt; Nhóm mặt hàng.
+            </p>
             {canEditItem && inactiveFilteredItems.length > 0 && (
               <div className="px-5 pb-3">
                 <button
@@ -3142,14 +3179,14 @@ export default function InventoryPage() {
               </div>
             )}
             <Table
-              tableClassName="min-w-[1600px]"
+              tableClassName="min-w-[1750px]"
               headers={[
                 { label: "Mã" },
                 { label: "Tên" },
                 { label: "Loại" },
-                { label: "Mã hàng thuế" },
-                { label: "Nhóm hàng hóa" },
                 { label: "Phân nhóm" },
+                { label: "Nhóm hàng hóa" },
+                { label: "Mã hàng thuế" },
                 { label: "Nhóm doanh thu" },
                 { label: "Đơn vị" },
                 { label: "Quy đổi mua" },
@@ -3167,10 +3204,26 @@ export default function InventoryPage() {
                     )}
                   </Cell>
                   <Cell>{item.name}</Cell>
-                  <Cell>{inventoryItemTypeLabel(item.itemType)}</Cell>
-                  <Cell>{item.taxItemCode || <span className="text-slate-400">-</span>}</Cell>
+                  <Cell><span className="whitespace-nowrap">{inventoryItemTypeLabel(item.itemType)}</span></Cell>
+                  <Cell>
+                    {canEditItem ? (
+                      <select
+                        className="control !py-1 !text-[12px] min-w-[150px]"
+                        aria-label={`Phân nhóm của ${item.code}`}
+                        value={item.category || ""}
+                        onChange={(e) => void patchItem(item.id, { category: e.target.value }, `Đã gán phân nhóm cho ${item.code}.`)}
+                      >
+                        <option value="">-- Chưa gán --</option>
+                        {itemCategoryOptions(item.itemType, item.category).map((group) => (
+                          <option key={group.code} value={group.code}>{group.name}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      data.itemGroups.find((group) => group.code === item.category)?.name || item.category || "-"
+                    )}
+                  </Cell>
                   <Cell>{normalizeGoodsGroup(item.goodsGroup) || <span className="text-slate-400">-</span>}</Cell>
-                  <Cell>{data.itemGroups.find((group) => group.code === item.category)?.name || item.category || "-"}</Cell>
+                  <Cell>{item.taxItemCode || <span className="text-slate-400">-</span>}</Cell>
                   <Cell>
                     {canEditItem ? (
                       <select
@@ -3268,25 +3321,23 @@ export default function InventoryPage() {
                     Đơn vị tính và Loại chỉ đổi được khi mặt hàng chưa phát sinh giao dịch kho và không còn tồn. Đã phát sinh rồi thì khai ĐVT quy đổi thay vì sửa ĐVT gốc.
                   </p>
 
+                  <Input label="Phân nhóm (đi theo kho tương ứng)">
+                    <select className="control" value={itemEditForm.category} onChange={(e) => setItemEditForm({ ...itemEditForm, category: e.target.value })}>
+                      <option value="">-- Chưa gán phân nhóm --</option>
+                      {itemCategoryOptions(itemEditForm.itemType, itemEditForm.category).map((group) => (
+                          <option key={group.code} value={group.code}>
+                            {group.name}{group.subGroup ? ` (kho ${group.subGroup})` : ""}
+                          </option>
+                        ))}
+                    </select>
+                  </Input>
+
                   <Input label="Nhóm hàng hóa (lọc khi giải trình kiểm kê)">
                     <input className="control" list="goods-group-options" value={itemEditForm.goodsGroup} onChange={(e) => setItemEditForm({ ...itemEditForm, goodsGroup: e.target.value })} placeholder="vd: Thịt, Hải sản, Rau củ, Bia..." />
                   </Input>
 
                   <Input label="Mã hàng thuế (được trùng giữa các mặt hàng)">
                     <input className="control" value={itemEditForm.taxItemCode} onChange={(e) => setItemEditForm({ ...itemEditForm, taxItemCode: e.target.value })} placeholder="Mã kê khai / hoá đơn thuế" />
-                  </Input>
-
-                  <Input label="Phân nhóm (đi theo kho tương ứng)">
-                    <select className="control" value={itemEditForm.category} onChange={(e) => setItemEditForm({ ...itemEditForm, category: e.target.value })}>
-                      <option value="">-- Chưa gán phân nhóm --</option>
-                      {data.itemGroups
-                        .filter((group) => !group.group || group.group === "OTHER" || group.group === itemEditForm.itemType)
-                        .map((group) => (
-                          <option key={group.code} value={group.code}>
-                            {group.name}{group.subGroup ? ` (kho ${group.subGroup})` : ""}
-                          </option>
-                        ))}
-                    </select>
                   </Input>
 
                   <Input label="Nhóm doanh thu (dùng khi file POS không khai được)">
@@ -4586,7 +4637,7 @@ export default function InventoryPage() {
                 <span className="text-xs font-bold text-slate-600">Cửa hàng áp dụng</span>
                 <fieldset disabled={Boolean(recipeEditing)} title={recipeEditing ? "Sửa không đổi được cửa hàng — dùng Sao chép để khai cho cửa hàng khác" : undefined} className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/50 space-y-1.5 disabled:opacity-60">
                   <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                    <input type="checkbox" checked={recipeBranchCodes.length === 0} onChange={() => setRecipeBranchCodes([])} />
+                    <input type="checkbox" checked={recipeBranchCodes.length === 0} disabled={!hasFullBranchAccess(user)} title={hasFullBranchAccess(user) ? undefined : "Bản dùng chung cần quyền Tất cả cửa hàng"} onChange={() => setRecipeBranchCodes([])} />
                     Dùng chung cho mọi cửa hàng
                   </label>
                   {visibleStoreOptions(user).filter((option) => option.code !== "ALL").map((option) => (
@@ -4892,7 +4943,7 @@ export default function InventoryPage() {
                                   <span className="material-symbols-outlined text-base">content_copy</span>
                                 </button>
                               )}
-                              <RowActions session={user} module={href} compact onEdit={() => loadRecipeIntoForm(recipe, branchCodes, ids, "edit")} />
+                              <RowActions session={user} module={href} compact onEdit={() => loadRecipeIntoForm(recipe, branchCodes, ids, "edit")} editDisabledReason={branchCodes.length === 0 && !hasFullBranchAccess(user) ? "Bản dùng chung áp cho mọi cửa hàng — cần quyền Tất cả cửa hàng. Dùng Sao chép để khai bản riêng." : null} />
                             </div>
                           </td>
                         </>

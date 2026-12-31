@@ -45,7 +45,7 @@ export async function PATCH(request: Request) {
     // Chặn đổi tên khi nhóm có nguồn thuộc cửa hàng ngoài phân công: sửa được một nửa thì
     // nhóm bị tách làm hai dòng, tệ hơn là không cho sửa.
     try {
-      for (const item of affected) assertBranchAccess(auth.session, item.branch || "");
+      for (const item of affected) assertBranchAccess(auth.session, item.branch === "ALL" ? "" : item.branch || "");
     } catch (e) {
       return NextResponse.json(
         { error: e instanceof Error ? e.message : "Không có quyền đổi tên nhóm này" },
